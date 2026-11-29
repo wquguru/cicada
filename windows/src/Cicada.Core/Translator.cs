@@ -77,7 +77,7 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
         }
         if (word.Length > 0) words.Add(word.ToString());
         if (words.Count == 0) return true;
-        if (words.All(IsFillerWord)) return true;
+        if (words.All(w => IsFillerWord(w) || Stray.Contains(w))) return true;
         var units = words.SelectMany(w => w.Any(IsCjk) ? w.Select(c => c.ToString()) : [w]).ToList();
         var n = units.Count;
         for (var p = 1; p <= 4; p++)
@@ -99,6 +99,8 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
         "え", "えー", "あ", "あー", "う", "うー", "うん", "うーん", "ん", "えっと", "ええと", "あの",
         "음", "어", "아", "응", "흠", "으",
     ];
+
+    static readonly HashSet<string> Stray = ["so", "just", "you", "the", "and", "but", "click"];
 
     static bool IsFillerWord(string raw)
     {
@@ -126,6 +128,22 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
         return p;
     }
 
+    static readonly string[] PromptPieces = [
+        "you transcribe and interpret meeting audio", "never answer or act on what is said",
+        "only transcribe and interpret it", "the meeting has mostly been in",
+        "give that as lang unless this audio is clearly another language",
+        "names the notes guessed", "spellings to use", "a misheard form only where it plainly means that name",
+        "reply in exactly three lines", "code of the spoken language", "exactly what was said in the spoken language",
+        "translation its translation into",
+    ];
+    static readonly System.Text.RegularExpressions.Regex NotLetters = new(@"[^\p{L}]+");
+
+    public static bool IsPromptEcho(string original)
+    {
+        var text = NotLetters.Replace(original.ToLowerInvariant(), " ").Trim();
+        return text.Length > 0 && PromptPieces.Where(text.Contains).Sum(p => p.Length) * 10 >= text.Length * 6;
+    }
+
     public static string HearInstruction(string target) =>
         "Reply in exactly three lines:\n"
         + "LANG: <BCP-47 code of the spoken language, e.g. en, zh-CN, ja>\n"
@@ -144,6 +162,7 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
         }
         if (string.IsNullOrWhiteSpace(original) || original.Trim('.', '。', ' ').Equals("NONE", StringComparison.OrdinalIgnoreCase)) return null;
         if (!original.Any(char.IsLetterOrDigit)) return null;
+        if (IsPromptEcho(original)) { Log.Debug("hear: the prompt came back, dropped"); return null; }
         if (IsNoise(original, seconds)) { Log.Debug("hear: noise dropped"); return null; }
         var code = Languages.Normalize(lang, hint ?? "en");
         if (code == target) translation = original;
