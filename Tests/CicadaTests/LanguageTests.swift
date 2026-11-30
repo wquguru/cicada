@@ -5,10 +5,21 @@ import Testing
     @Test(arguments: [
         ("zh-Hans-CN", "zh-CN"), ("zh-Hans-CA", "zh-CN"), ("zh-Hant-TW", "zh-TW"),
         ("zh-TW", "zh-TW"), ("zh-HK", "zh-TW"), ("zh-CN", "zh-CN"),
-        ("en-CA", "en"), ("ja-JP", "ja"), ("pt-BR", "pt"),
+        ("en-CA", "en"), ("ja-JP", "ja"), ("pt-BR", "pt"), ("vi-VN", "vi"),
     ])
     func systemLanguageMapsToTranslationCode(id: String, code: String) {
         #expect(translationCode(forSystemLanguage: id) == code)
+    }
+
+    @Test func vietnameseIsAvailableForListeningAndTranslation() {
+        #expect(sourceLanguages.contains { $0.locale == "vi-VN" && $0.code == "vi" })
+        #expect(targetLanguages.contains { $0.locale == "vi" && $0.code == "vi" })
+    }
+
+    @MainActor @Test func vietnameseVoiceAndTestSamplesExist() {
+        #expect(VoiceCatalog.languages.contains { $0.key == "vi" })
+        #expect(VoiceCatalog.sample(for: "vi-VN").contains("Cảm ơn"))
+        #expect(SpeakTester.sampleSentence(for: "vi-VN").contains("thứ Tư"))
     }
 
     @Test func cjkJoinsWithoutSpaces() {
@@ -78,6 +89,7 @@ import Testing
         #expect(speakLocale(forLanguage: "zh-TW") == "zh-CN")
         #expect(speakLocale(forLanguage: "ja") == "ja-JP")
         #expect(speakLocale(forLanguage: "it") == "en-US")
+        #expect(speakLocale(forLanguage: "vi") == "vi-VN")
     }
 
     @Test func likelyLanguagesPutLastThenSystemThenEnglish() {

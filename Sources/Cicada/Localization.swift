@@ -1,10 +1,15 @@
 import Foundation
 
-func L(_ value: String.LocalizationValue) -> String { String(localized: value) }
+private let vietnameseBundle: Bundle? = {
+    guard let url = Bundle.main.url(forResource: "vi", withExtension: "lproj") else { return nil }
+    return Bundle(url: url)
+}()
 
-var uiLocale: Locale { Locale(identifier: Bundle.main.preferredLocalizations.first ?? "zh-Hans") }
+func L(_ value: String.LocalizationValue) -> String { String(localized: value, bundle: vietnameseBundle) }
 
-var uiIsChinese: Bool { (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh") }
+var uiLocale: Locale { Locale(identifier: "vi") }
+
+var uiIsChinese: Bool { false }
 
 func dateText(_ date: Date, _ template: String) -> String {
     let f = DateFormatter()
