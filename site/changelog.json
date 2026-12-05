@@ -1,5 +1,23 @@
 [
   {
+    "version": "1.12.0",
+    "date": null,
+    "title": "支持土耳其语",
+    "summary": "Mac 和 iPhone 上可以听懂、翻成和说土耳其语。",
+    "image": null,
+    "items": [
+      {
+        "kind": "new",
+        "platforms": [
+          "mac",
+          "ios"
+        ],
+        "title": "可以选土耳其语（Türkçe）：听对方说土耳其语，或把会议翻成土耳其语，同声传译也能说土耳其语。",
+        "text": "在 设置 › 语言 和语言菜单里选 Türkçe。在本机用系统听写模型识别（第一次用时下载），翻译走 Google 或你的 AI 服务，语音用本机的土耳其语声音。"
+      }
+    ]
+  },
+  {
     "version": "1.11.0",
     "date": "2026-11-29",
     "title": "iPhone 版公开测试，Mac 版通过公证",

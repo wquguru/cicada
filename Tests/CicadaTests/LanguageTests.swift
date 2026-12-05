@@ -78,6 +78,10 @@ import Testing
         #expect(speakLocale(forLanguage: "zh-TW") == "zh-CN")
         #expect(speakLocale(forLanguage: "ja") == "ja-JP")
         #expect(speakLocale(forLanguage: "it") == "en-US")
+        #expect(speakLocale(forLanguage: "tr") == "tr-TR")
+        #expect(translationCode(forSystemLanguage: "tr-TR") == "tr")
+        #expect(targetName("tr") == "Türkçe")
+        #expect(Recognition.usesDictation("tr-TR") && !Recognition.usesDictation("en-US"))
     }
 
     @Test func likelyLanguagesPutLastThenSystemThenEnglish() {
