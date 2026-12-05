@@ -377,6 +377,8 @@ public sealed class ListenEngine
             if (v is not null) lock (gate) voice = clusterer.Label(v, seg.Seconds);
         }
 
+        var off = settings.TranslationOff;
+        var given = off ? null : heard.Translation;
         TranscriptLine line;
         bool joined = false;
         lock (gate)
@@ -384,7 +386,7 @@ public sealed class ListenEngine
             if (last is not null && Continues(last, seg.Start - lastEnd, heard) && (voice is null || last.Voice is null || voice == last.Voice))
             {
                 last.Src = Join(last.Src, heard.Original, heard.Lang);
-                last.Dst = last.Dst is null || heard.Translation is null ? null : Join(last.Dst, heard.Translation, target);
+                last.Dst = last.Dst is null || given is null ? null : Join(last.Dst, given, target);
                 line = last;
                 joined = true;
             }
@@ -393,7 +395,7 @@ public sealed class ListenEngine
                 line = new TranscriptLine
                 {
                     Id = $"h{++lineCount}-{(RoomSide ? RoomIDs : 0) + seg.Index}", T = Math.Round(offset + seg.Start, 3), Speaker = "them",
-                    Src = heard.Original, Dst = heard.Translation, SrcLang = heard.Lang, DstLang = target, Voice = voice,
+                    Src = heard.Original, Dst = given, SrcLang = heard.Lang, DstLang = target, Voice = voice,
                     Via = RoomSide || settings.ListensToRoom ? "room" : null,
                 };
                 last = line;
@@ -403,8 +405,8 @@ public sealed class ListenEngine
         if (joined) store.Replace(id, line.Copy()); else store.Append(id, line.Copy());
         Fixes?.ApplyKnown(id, line.Id);
 
-        var retranslate = (joined || line.Dst is null) && line.SrcLang != target;
-        var context = line.SrcLang != target && ling.Usable ? Fixes?.Context(id, line.Id) : null;
+        var retranslate = !off && (joined || line.Dst is null) && line.SrcLang != target;
+        var context = !off && line.SrcLang != target && ling.Usable ? Fixes?.Context(id, line.Id) : null;
         if (retranslate || context is not null)
         {
             var src = line.Src;
@@ -427,6 +429,32 @@ public sealed class ListenEngine
                     if (dst is null || line.Src != src) return;
                     line.Dst = dst;
                     copy = line.Copy();
+                }
+                store.Replace(id, copy);
+                Changed?.Invoke();
+            });
+        }
+    }
+
+    public void TranslationResumed()
+    {
+        if (!Listening || RoomSide || settings.TranslationOff || SessionId is not { } id) return;
+        var target = Target;
+        var recent = (store.Get(id)?.Lines ?? []).TakeLast(3).Where(l => l.Dst is null && l.SrcLang != target && l.Src.Length > 0).Select(l => l.Copy()).ToList();
+        foreach (var line in recent)
+        {
+            _ = Task.Run(async () =>
+            {
+                var src = line.Src;
+                if (await translator.Translate(src, line.SrcLang, target, Translator.Kind.Sentence) is not { } dst) return;
+                TranscriptLine copy;
+                lock (gate)
+                {
+                    if (settings.TranslationOff || store.Get(id)?.Lines.FirstOrDefault(l => l.Id == line.Id) is not { } now || now.Src != src || now.Dst is not null) return;
+                    copy = now.Copy();
+                    copy.Dst = dst;
+                    copy.DstLang = target;
+                    if (last is not null && last.Id == line.Id) { last.Dst = dst; last.DstLang = target; }
                 }
                 store.Replace(id, copy);
                 Changed?.Invoke();

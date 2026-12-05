@@ -1164,6 +1164,15 @@ sealed class Controller
         notesWindow.Refresh();
     }
 
+    public void SetSubtitles(string mode)
+    {
+        var wasOff = Settings.TranslationOff;
+        Settings.Subtitles = mode is SubtitleMode.Translation or SubtitleMode.Original ? mode : SubtitleMode.Both;
+        Settings.Save();
+        if (wasOff && !Settings.TranslationOff) Listen.TranslationResumed();
+        notesWindow?.Refresh();
+    }
+
     public void CaptureSettingChanged() => notesWindow?.ApplyCaptureSetting();
 
     public void SetShowInCapture(bool on)
@@ -1370,6 +1379,7 @@ static class DebugServer
             case "feed": _ = app.StartChecked(() => new FileAudioSource(arg)); break;
             case "sample": _ = app.PlaySample(); break;
             case "view": app.SetView(arg == "subtitles" ? "subtitles" : "notes"); break;
+            case "subtitles": app.SetSubtitles(arg); break;
             case "capture": app.Settings.ShowInCapture = arg == "on"; app.Settings.Save(); app.CaptureSettingChanged(); break;
             case "show":
                 if (arg == "records") app.ShowRecords();
