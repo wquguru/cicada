@@ -1,0 +1,11 @@
+CFBundleName = "Cicada";
+CFBundleDisplayName = "Cicada";
+NSAudioCaptureUsageDescription = "Cicada, canlı altyazı oluşturmak için Mac'inizde çalan sesi okur.";
+NSMicrophoneUsageDescription = "Konuşma tuşunu basılı tuttuğunuzda Cicada mikrofonla söylediklerinizi karşı tarafın diline çevirir. Odayı dinlerken mikrofonla oradaki kişileri dinler.";
+NSSpeechRecognitionUsageDescription = "Cicada, konuşmayı metne dönüştürmek için konuşma tanımayı kullanır.";
+NSLocalNetworkUsageDescription = "Yalnızca yapay zekâ hizmeti olarak ayarladığınız yerel ağdaki sunucuya bağlanmak için kullanılır. Cicada başka cihazları aramaz ve onlara bağlanmaz.";
+NSDocumentsFolderUsageDescription = "Toplantıdan sonra notları ve kayıtları seçtiğiniz klasöre kaydetmek için.";
+NSDesktopFolderUsageDescription = "Toplantıdan sonra notları ve kayıtları seçtiğiniz klasöre kaydetmek için.";
+NSDownloadsFolderUsageDescription = "Toplantıdan sonra notları ve kayıtları seçtiğiniz klasöre kaydetmek için.";
+NSRemovableVolumesUsageDescription = "Toplantıdan sonra notları ve kayıtları seçtiğiniz klasöre kaydetmek için.";
+NSNetworkVolumesUsageDescription = "Toplantıdan sonra notları ve kayıtları seçtiğiniz klasöre kaydetmek için.";
