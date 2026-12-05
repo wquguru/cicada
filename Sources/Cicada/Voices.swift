@@ -27,7 +27,7 @@ enum VoiceCatalog {
     nonisolated(unsafe) static var service: Service = .ming
 
     static let languages: [(key: String, title: String)] = [
-        ("en", "English"), ("zh", "中文"), ("ja", "日本語"), ("ko", "한국어"),
+        ("en", "English"), ("zh", "中文"), ("ja", "日本語"), ("ko", "한국어"), ("ar", "العربية"),
         ("es", "Español"), ("fr", "Français"), ("de", "Deutsch"), ("pt", "Português"),
     ]
 
@@ -103,6 +103,7 @@ enum VoiceCatalog {
         case "fr": "Merci à tous. Regardons ensemble le calendrier de lancement."
         case "de": "Danke an alle. Schauen wir uns den Zeitplan für den Start an."
         case "pt": "Obrigado a todos. Vamos ver o cronograma de lançamento."
+        case "ar": "شكرًا لكم جميعًا. لنراجع موعد الإطلاق ونحدد المسؤول عن اختبار الميكروفون."
         default: "Thanks everyone. Let's look at the launch timeline and decide who owns the microphone tests."
         }
     }
