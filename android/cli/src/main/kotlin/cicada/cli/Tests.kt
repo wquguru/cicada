@@ -72,6 +72,7 @@ object Tests {
             "topicStartsWhenItsLinesWereSaid" to ::topicStartsWhenItsLinesWereSaid,
             "loadsTheMacsTranslations" to ::loadsTheMacsTranslations,
             "pluralsFromTheMacsStringsdict" to ::pluralsFromTheMacsStringsdict,
+            "speaksSpanish" to ::speaksSpanish,
             "keyFileIsPrivate" to ::keyFileIsPrivate,
             "onboardingKeepsAWorkingSavedKey" to ::onboardingKeepsAWorkingSavedKey,
             "lingRequestShape" to ::lingRequestShape,
@@ -749,6 +750,19 @@ object Tests {
             "<key>other</key><string>%lld ys</string></dict></dict></dict></plist>")
         equal("%#@x@ <", p["a & b"]?.format, "entities")
         equal("%lld ys", p["a & b"]?.forms?.get("x")?.get("other"), "forms")
+    }
+
+    fun speaksSpanish() {
+        try {
+            loadStrings("es-MX")
+            equal("es", Strings.language, "es-MX picks Spanish")
+            equal("Notas en vivo", Strings.L("实时纪要"), "a shared string")
+            equal("Idioma de la app", Strings.L("界面语言"), "an Android string")
+            equal("1 línea", Strings.LF("%lld 句", 1), "one")
+            equal("2 líneas", Strings.LF("%lld 句", 2), "other")
+            loadStrings("fr-FR")
+            equal("zh-Hans", Strings.language, "other languages still fall back to Chinese")
+        } finally { loadStrings("zh-Hans") }
     }
 
     fun onboardingKeepsAWorkingSavedKey() {
