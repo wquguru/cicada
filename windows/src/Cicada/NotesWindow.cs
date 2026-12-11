@@ -520,7 +520,7 @@ sealed class NotesWindow : Window
         return body;
     }
 
-    internal static IEnumerable<(TranscriptLine line, string? who, Brush? ink, bool place)> Speakers(IReadOnlyList<TranscriptLine> lines, bool voices)
+    internal static IEnumerable<(TranscriptLine line, string? who, Brush? ink, bool place)> Speakers(IReadOnlyList<TranscriptLine> lines, bool voices, IReadOnlyDictionary<int, string>? names = null)
     {
         var numbers = voices ? SpeakerLabels.Numbers(lines) : [];
         var both = Places.HeardBoth(lines);
@@ -534,7 +534,7 @@ sealed class NotesWindow : Window
             {
                 place = both && l.Speaker != "me";
                 if (key == "me") { who = L("你"); ink = Palette.AccentText; }
-                else if (numbers.TryGetValue(l.Id, out var m)) { who = LF("说话人 %lld", m); ink = Palette.Speaker(m); }
+                else if (numbers.TryGetValue(l.Id, out var m)) { who = names?.GetValueOrDefault(m) ?? LF("说话人 %lld", m); ink = Palette.Speaker(m); }
                 else if (numbers.Count > 0 && l.Via != "room") { who = L("未识别"); ink = Palette.Tertiary; }
             }
             last = key;

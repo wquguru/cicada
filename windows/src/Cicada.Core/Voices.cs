@@ -132,6 +132,13 @@ public sealed class VoiceClusterer
         }
         return null;
     }
+
+    public void Merge(int from, int into)
+    {
+        if (from == into || from < 0 || into < 0 || from >= sums.Count || into >= sums.Count) return;
+        for (int k = 0; k < sums[into].Length; k++) sums[into][k] += sums[from][k];
+        Array.Clear(sums[from]);
+    }
 }
 
 public static class SpeakerLabels
