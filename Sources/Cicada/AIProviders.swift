@@ -158,7 +158,10 @@ struct AIConfig: Equatable {
         case .custom:
             body["max_tokens"] = maxTokens
             body["temperature"] = 0.2
-            if templateKwargs { body["chat_template_kwargs"] = ["enable_thinking": false] }
+            if templateKwargs {
+                body["chat_template_kwargs"] = ["enable_thinking": false]
+                body["reasoning_effort"] = "none"
+            }
         }
     }
 

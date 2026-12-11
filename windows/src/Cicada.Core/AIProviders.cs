@@ -121,7 +121,11 @@ public sealed record AIConfig(AIProvider Provider, string? Base, string TextMode
         body["temperature"] = 0.2;
         if (IsLing) body["thinking"] = new JsonObject { ["type"] = "disabled" };
         else if (Provider.Id is "openrouter" or "zenmux") body["reasoning"] = new JsonObject { ["enabled"] = false };
-        else if (Provider.Id == "custom" && templateKwargs) body["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
+        else if (Provider.Id == "custom" && templateKwargs)
+        {
+            body["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
+            body["reasoning_effort"] = "none";
+        }
     }
 
     public static bool Thought(JsonNode? root)

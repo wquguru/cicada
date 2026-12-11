@@ -698,7 +698,7 @@ class LingClient(
             return post(url, Json.write(body, pretty = false), k, timeout, notes)
         } catch (e: LingException) {
             if (e.kind != LingException.Kind.Http || e.status !in listOf(400, 422) || "chat_template_kwargs" !in body) throw e
-            val plain = LinkedHashMap(body).apply { remove("chat_template_kwargs") }
+            val plain = LinkedHashMap(body).apply { remove("chat_template_kwargs"); remove("reasoning_effort") }
             val root = try { post(url, Json.write(plain, pretty = false), k, timeout, notes) } catch (_: LingException) { throw e }
             val h = host(url)
             if (h !in noTemplateKwargs) Log.d("ai custom: chat_template_kwargs refused by $h (HTTP ${e.status}), sent without it from now on")

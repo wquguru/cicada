@@ -809,7 +809,7 @@ class LingClient:
         except LingError as e:
             if not (e.kind == LingError.HTTP and e.status in (400, 422) and "chat_template_kwargs" in body):
                 raise
-            plain = {kk: v for kk, v in body.items() if kk != "chat_template_kwargs"}
+            plain = {kk: v for kk, v in body.items() if kk not in ("chat_template_kwargs", "reasoning_effort")}
             root = self._post(base + "chat/completions", jsonfmt.write(plain, pretty=False), k, timeout, notes)
             Log.d("ai custom: chat_template_kwargs refused (HTTP %d), sent without it from now on" % e.status)
             self._plain_bases.add(base)

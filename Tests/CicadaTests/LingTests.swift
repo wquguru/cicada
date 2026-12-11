@@ -77,6 +77,7 @@ final class LingStub: URLProtocol, @unchecked Sendable {
         _ = try await ling.chat(content: "y", instruction: "Translate.", priority: .translate)
         let bodies = LingStub.seen.map(\.body)
         #expect(bodies.count == 3 && bodies[0]["chat_template_kwargs"] != nil && bodies[1]["chat_template_kwargs"] == nil)
+        #expect(bodies[0]["reasoning_effort"] as? String == "none" && bodies[1]["reasoning_effort"] == nil)
         #expect(bodies[2]["chat_template_kwargs"] == nil)
     }
 

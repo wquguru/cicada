@@ -172,7 +172,10 @@ class AIConfig(
         body["temperature"] = 0.2
         if (isLing) body["thinking"] = mapOf("type" to "disabled")
         else if (provider.id == "openrouter" || provider.id == "zenmux") body["reasoning"] = mapOf("enabled" to false)
-        else if (provider.id == "custom" && templateKwargs) body["chat_template_kwargs"] = mapOf("enable_thinking" to false)
+        else if (provider.id == "custom" && templateKwargs) {
+            body["chat_template_kwargs"] = mapOf("enable_thinking" to false)
+            body["reasoning_effort"] = "none"
+        }
     }
 
     companion object {

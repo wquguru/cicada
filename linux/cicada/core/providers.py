@@ -196,6 +196,7 @@ class AIConfig:
             body["reasoning"] = {"enabled": False}
         elif self.provider.id == "custom" and template_kwargs:
             body["chat_template_kwargs"] = {"enable_thinking": False}
+            body["reasoning_effort"] = "none"
 
     def audio_part(self, wav: bytes, model: str) -> dict:
         b64 = base64.b64encode(wav).decode()

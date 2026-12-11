@@ -754,6 +754,7 @@ public sealed class LingClient
         {
             var plain = (JsonObject)body.DeepClone();
             plain.Remove("chat_template_kwargs");
+            plain.Remove("reasoning_effort");
             JsonNode root;
             try { root = await Post(url, plain.ToJsonString(), k, timeout, cancel); }
             catch (LingException) { throw e; }

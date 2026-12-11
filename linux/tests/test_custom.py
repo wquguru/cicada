@@ -60,10 +60,12 @@ class Shape(unittest.TestCase):
         body = {}
         c.shape(body, 50)
         self.assertEqual({"enable_thinking": False}, body["chat_template_kwargs"])
+        self.assertEqual("none", body["reasoning_effort"])
         self.assertNotIn("thinking", body)
         plain = {}
         c.shape(plain, 50, template_kwargs=False)
         self.assertNotIn("chat_template_kwargs", plain)
+        self.assertNotIn("reasoning_effort", plain)
         for p in (providers.LING, providers.ZENMUX, providers.OPENROUTER):
             other = {}
             providers.AIConfig(p, p.base, "m", "h").shape(other, 50)
@@ -136,6 +138,7 @@ class TemplateKwargs(Base):
         self.assertEqual(2, len(fake.sent))
         self.assertIn("chat_template_kwargs", fake.sent[0][1])
         self.assertNotIn("chat_template_kwargs", fake.sent[1][1])
+        self.assertNotIn("reasoning_effort", fake.sent[1][1])
         ling.chat("x", "Translate.", TRANSLATE)
         self.assertEqual(3, len(fake.sent))
         self.assertNotIn("chat_template_kwargs", fake.sent[2][1])

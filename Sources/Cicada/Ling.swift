@@ -794,6 +794,7 @@ final class LingClient: ObservableObject {
         } catch Failure.http(let code) where (code == 400 || code == 422) && body["chat_template_kwargs"] != nil {
             var plain = body
             plain["chat_template_kwargs"] = nil
+            plain["reasoning_effort"] = nil
             do {
                 let root = try await post("chat/completions", body: plain, base: base, key: key, timeout: timeout, notes: notes)
                 debugLog("ai custom: chat_template_kwargs refused (HTTP \(code)), sent without it from now on")

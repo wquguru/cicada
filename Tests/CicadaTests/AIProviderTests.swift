@@ -20,9 +20,10 @@ struct AIProviderTests {
         let custom = shaped(.custom)
         #expect(custom["max_tokens"] as? Int == 50 && custom["thinking"] == nil && custom["reasoning"] == nil)
         #expect((custom["chat_template_kwargs"] as? [String: Bool])?["enable_thinking"] == false)
+        #expect(custom["reasoning_effort"] as? String == "none")
         var plain: [String: Any] = [:]
         AIConfig(provider: .custom, base: nil, textModel: "m").shape(&plain, maxTokens: 50, templateKwargs: false)
-        #expect(plain["chat_template_kwargs"] == nil)
+        #expect(plain["chat_template_kwargs"] == nil && plain["reasoning_effort"] == nil)
     }
 
     @Test func aThinkingModelIsSeenFromItsReply() {

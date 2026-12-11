@@ -2023,9 +2023,10 @@ static class Tests
         var body = new JsonObject();
         c.Shape(body, 50);
         Equal("{\"enable_thinking\":false}", body["chat_template_kwargs"]?.ToJsonString(), "Qwen3 on vLLM / SGLang / llama.cpp");
+        Equal("none", body["reasoning_effort"]?.GetValue<string>(), "Ollama");
         var plain = new JsonObject();
         c.Shape(plain, 50, templateKwargs: false);
-        Check(plain["chat_template_kwargs"] is null, "left out for a server that refused it");
+        Check(plain["chat_template_kwargs"] is null && plain["reasoning_effort"] is null, "left out for a server that refused it");
         var zen = new JsonObject();
         new AppSettings { AiProvider = "zenmux" }.AIConfig().Shape(zen, 50);
         Check(zen["chat_template_kwargs"] is null, "only a custom service");
@@ -2063,7 +2064,7 @@ static class Tests
             await ling.Check();
             var first = fake.Sent[0];
             Check(first.url == "http://192.168.1.20:8000/v1/chat/completions" && first.body.Contains("chat_template_kwargs") && first.body.Contains("design review"), "a real sentence, thinking off");
-            Check(!fake.Sent[1].body.Contains("chat_template_kwargs") && fake.Sent[1].body.Contains("design review"), "asked again without it");
+            Check(!fake.Sent[1].body.Contains("chat_template_kwargs") && !fake.Sent[1].body.Contains("reasoning_effort") && fake.Sent[1].body.Contains("design review"), "asked again without it");
             const string text = "http://192.168.1.20:8000/v1/chat/completions", hear = "http://192.168.1.21:8001/v1/chat/completions";
             Check(fake.Sent.Skip(2).Where(x => x.url == text).All(x => !x.body.Contains("chat_template_kwargs")), "and not sent it again");
             var heard = fake.Sent.Where(x => x.url == hear).ToList();
