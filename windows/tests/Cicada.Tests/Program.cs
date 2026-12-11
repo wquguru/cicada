@@ -196,6 +196,35 @@ static class Tests
         store.Delete(id);
     }
 
+    public static void RenamesAndMergesVoices()
+    {
+        var store = new SessionStore();
+        var id = store.Begin().Id;
+        store.Append(id, new TranscriptLine { Id = "a", Src = "一", Voice = 0 });
+        store.Append(id, new TranscriptLine { Id = "b", Src = "二", Voice = 1 });
+        store.Append(id, new TranscriptLine { Id = "m", Speaker = "me", Src = "三" });
+        store.SetVoiceName(id, 1, " Emma ");
+        Equal("Emma", store.Get(id)!.VoiceNames!["1"], "named, trimmed");
+        store.MergeVoice(id, 1, 0);
+        var s = store.Get(id)!;
+        Equal(0, s.Lines[1].Voice, "the lines move");
+        Equal(null, s.Lines[2].Voice, "your own lines stay");
+        Equal("Emma", s.VoiceNames!["0"], "the name moves to a voice without one");
+        Check(!s.VoiceNames.ContainsKey("1"), "and leaves the merged voice");
+        store.SetVoiceName(id, 0, null);
+        Equal(null, store.Get(id)!.VoiceNames, "cleared");
+        store.Delete(id);
+    }
+
+    public static void MergedVoicesClusterTogether()
+    {
+        var c = new VoiceClusterer();
+        Equal(0, c.Label([1f, 0f], 3), "first voice");
+        Equal(1, c.Label([0f, 1f], 3), "second voice");
+        c.Merge(1, 0);
+        Equal(0, c.Label([0.1f, 1f], 3), "the second voice now joins the first");
+    }
+
     // MARK: Records
 
     public static void SessionJsonMatchesTheMac()

@@ -439,7 +439,7 @@ sealed class MainWindow : Window
     }
 
     string? PageKey() => selected is not null && app.Store.Get(selected) is { } cur
-        ? $"{selected}|{tab}|{SessionStore.DisplayTitle(cur)}|{cur.Lines.Count}|{cur.Notes?.Covered}|{cur.Notes?.Final}|{app.Listen.Listening}|{app.Notes.GeneratingId == selected}|{cur.HasAudio}|{Recording.Playable(cur)}|{app.Settings.RecordAudio}|{FixKey(cur)}|{cur.Lines.Sum(l => l.Dst?.Length ?? 0)}|{FolderExportUi.Key(app, selected)}|{search.Text.Trim()}|{matchIndex}"
+        ? $"{selected}|{tab}|{SessionStore.DisplayTitle(cur)}|{cur.Lines.Count}|{cur.Notes?.Covered}|{cur.Notes?.Final}|{app.Listen.Listening}|{app.Notes.GeneratingId == selected}|{cur.HasAudio}|{Recording.Playable(cur)}|{app.Settings.RecordAudio}|{FixKey(cur)}|{SpeakerKey(cur)}|{cur.Lines.Sum(l => l.Dst?.Length ?? 0)}|{FolderExportUi.Key(app, selected)}|{search.Text.Trim()}|{matchIndex}"
         : null;
 
     void ShowDetail()
@@ -704,6 +704,36 @@ sealed class MainWindow : Window
         if (app.Store.Get(id)?.Lines.FirstOrDefault(l => l.Id == line) is { } l) EditLine(l, l.Shown);
     }
 
+    static string SpeakerKey(Session s) => string.Join(",", s.VoiceNames?.Select(kv => $"{kv.Key}={kv.Value}") ?? Enumerable.Empty<string>()) + "|" + string.Join(",", s.Lines.Select(l => l.Voice));
+
+    void SpeakerItems(ContextMenu menu, Session s, int voice, Dictionary<int, int> numbers, Dictionary<int, string> names)
+    {
+        string Who(int v) => names.GetValueOrDefault(numbers[v]) ?? LF("说话人 %lld", numbers[v]);
+        menu.Items.Add(new Separator());
+        var who = new MenuItem { Header = L("这个人是谁？") };
+        who.Click += (_, _) =>
+        {
+            if (Dialogs.Prompt(this, L("这个人是谁？"), names.GetValueOrDefault(numbers[voice]) ?? "", null, L("保存")) is not { } name) return;
+            app.Store.SetVoiceName(s.Id, voice, name.Trim().Length == 0 ? null : name);
+        };
+        menu.Items.Add(who);
+        var others = numbers.Where(kv => kv.Key != voice).OrderBy(kv => kv.Value).Select(kv => kv.Key).ToList();
+        if (others.Count == 0) return;
+        var same = new MenuItem { Header = L("其实是同一个人") };
+        foreach (var other in others)
+        {
+            var into = new MenuItem { Header = LF("并入 %@", Who(other)) };
+            into.Click += (_, _) =>
+            {
+                if (!Dialogs.Confirm(this, LF("并入 %@", Who(other)), LF("%@ 说的话都会改成 %@ 说的。", Who(voice), Who(other)), LF("并入 %@", Who(other)), danger: false)) return;
+                if (app.Listen.Listening && app.Listen.SessionId == s.Id) app.Listen.MergeVoice(voice, other);
+                app.Store.MergeVoice(s.Id, voice, other);
+            };
+            same.Items.Add(into);
+        }
+        menu.Items.Add(same);
+    }
+
     static string FixKey(Session s) => string.Join(",", s.Lines.Where(l => l.Fixes is not null).Select(l => string.Join("", l.Fixes!.Select(f => $"{f.From}>{f.To}{(f.Ask == true ? "?" : "")}{(f.Off == true ? "x" : "")}{(f.User == true ? "u" : "")};"))));
 
     FrameworkElement Transcript(Session s)
@@ -724,7 +754,9 @@ sealed class MainWindow : Window
         var found = CurrentMatch(s);
         PlayRow? foundRow = null;
         if ((nearest is not null || found is not null) && playing) following = false;
-        foreach (var (l, who, ink, place) in NotesWindow.Speakers(s.Lines, app.Settings.SpeakerVoices))
+        var voiceNumbers = app.Settings.SpeakerVoices ? SpeakerLabels.VoiceNumbers(s.Lines) : [];
+        var names = SpeakerLabels.Names(s);
+        foreach (var (l, who, ink, place) in NotesWindow.Speakers(s.Lines, app.Settings.SpeakerVoices, names))
         {
             var editor = editingLine == l.Id ? new FixViews.Editor(l, s.Id, app.Fixes, editingStart, EditDone) : null;
             var line = NotesWindow.TranscriptRow(l, who, ink, place, play, revert: f => app.Fixes.Revert(f, l.Id, s.Id),
@@ -733,6 +765,7 @@ sealed class MainWindow : Window
             var item = new MenuItem { Header = L("改这句…") };
             item.Click += (_, _) => EditLine(l, l.Shown);
             menu.Items.Add(item);
+            if (l.Speaker == "them" && l.Voice is { } voice && voiceNumbers.ContainsKey(voice)) SpeakerItems(menu, s, voice, voiceNumbers, names);
             line.ContextMenu = menu;
             var r = Row(l, (Panel)line, play is not null && editor is null);
             if (ReferenceEquals(l, nearest)) target = r;
