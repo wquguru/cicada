@@ -35,6 +35,7 @@ object Tests {
             "storeSavesAndDropsEmptyMeetings" to ::storeSavesAndDropsEmptyMeetings,
             "closesInterruptedMeetings" to ::closesInterruptedMeetings,
             "exportsLikeTheMac" to ::exportsLikeTheMac,
+            "exportsOriginalOnly" to ::exportsOriginalOnly,
             "namesAVoiceLikeTheMac" to ::namesAVoiceLikeTheMac,
             "displayTitle" to ::displayTitle,
             "parsesMingReplies" to ::parsesMingReplies,
@@ -332,6 +333,20 @@ object Tests {
         SpeakerLabels.voices = false
         check(TranscriptExport.markdown(s).contains("**[00:15] 对方**"), "说话人识别 off: no numbers")
         SpeakerLabels.voices = true
+    }
+
+    fun exportsOriginalOnly() {
+        val s = Session(id = "20260103-040507", title = "会议 1月3日 04:05", startedAt = Instant.parse("2026-01-03T04:05:06Z"),
+                        lines = mutableListOf(TranscriptLine(id = "a1", t = 10.0, speaker = "them", src = "we should ship it now", dst = "我们现在就该发布")))
+        val md = TranscriptExport.markdown(s, originalOnly = true)
+        check(md.contains("we should ship it now\n") && !md.contains("我们现在就该发布"), "markdown without the translation")
+        val srt = TranscriptExport.srt(s, originalOnly = true)
+        equal("1\n00:00:10,000 --> 00:00:14,000\nwe should ship it now\n\n", srt, "srt without the translation")
+        val docx = TranscriptExport.docx(s, originalOnly = true)
+        val doc = java.util.zip.ZipInputStream(docx.inputStream()).use { z -> while (z.nextEntry?.name != "word/document.xml") {}; z.readBytes().toString(Charsets.UTF_8) }
+        check(doc.contains(">we should ship it now<") && !doc.contains("我们现在就该发布"), "docx without the translation")
+        check(TranscriptExport.markdown(s).contains("> 我们现在就该发布\n"), "default keeps the translation")
+        check(TranscriptExport.srt(s).contains("我们现在就该发布"), "default srt keeps the translation")
     }
 
     fun namesAVoiceLikeTheMac() {
@@ -1436,5 +1451,8 @@ object Tests {
         val back = AppSettings.load()
         equal(1_762_000_000_123L, back.updateLastChecked, "lastChecked kept")
         equal("2.0.0", back.updateNotified, "notified kept")
+        check(!back.exportOriginalOnly, "exportOriginalOnly defaults off")
+        AppSettings(exportOriginalOnly = true).save()
+        check(AppSettings.load().exportOriginalOnly, "exportOriginalOnly kept")
     }
 }

@@ -34,6 +34,7 @@ public sealed class AppSettings
     [JsonPropertyName("subtitleSize")] public int SubtitleSize { get; set; } = 24;
     [JsonPropertyName("recordAudio")] public bool RecordAudio { get; set; } = true;
     [JsonPropertyName("exportOn")] public bool ExportOn { get; set; }
+    [JsonPropertyName("exportOriginalOnly")] public bool ExportOriginalOnly { get; set; }
     [JsonPropertyName("exportFolder")] public string ExportFolder { get; set; } = "";
     [JsonPropertyName("speakerVoices")] public bool SpeakerVoices { get; set; } = true;
     [JsonPropertyName("fixMisheard")] public bool FixMisheard { get; set; } = true;

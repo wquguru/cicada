@@ -1128,6 +1128,7 @@
 "复制全文" = "Copy Everything";
 "复制为图片" = "Copy as Image";
 "复制为文字" = "Copy as Text";
+"只导出原文" = "Export Original Only";
 "导出 Markdown…" = "Export Markdown…";
 "导出 Word…" = "Export Word…";
 "导出字幕 SRT…" = "Export SRT Subtitles…";

@@ -1693,8 +1693,9 @@ final class AppModel: ObservableObject {
     // MARK: Export
 
     func export(_ session: Session, kind: String) {
+        let originalOnly = UserDefaults.standard.bool(forKey: TranscriptExport.originalOnlyKey)
         if kind == "copy" {
-            RichCopy.session(session)
+            RichCopy.session(session, originalOnly: originalOnly)
             return
         }
         let panel = NSSavePanel()
@@ -1704,23 +1705,23 @@ final class AppModel: ObservableObject {
         if let w = NSApp.keyWindow, !(w is NSPanel), w.isVisible {
             panel.beginSheetModal(for: w) { [weak self] r in
                 guard r == .OK, let url = panel.url else { return }
-                MainActor.assumeIsolated { _ = self?.writeExport(session, kind: kind, to: url) }
+                MainActor.assumeIsolated { _ = self?.writeExport(session, kind: kind, to: url, originalOnly: originalOnly) }
             }
             return
         }
         NSApp.activate()
         panel.level = .modalPanel
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        writeExport(session, kind: kind, to: url)
+        writeExport(session, kind: kind, to: url, originalOnly: originalOnly)
     }
 
     @discardableResult
-    func writeExport(_ session: Session, kind: String, to url: URL) -> Bool {
+    func writeExport(_ session: Session, kind: String, to url: URL, originalOnly: Bool = false) -> Bool {
         do {
             switch kind {
-            case "word": try TranscriptExport.docx(session).write(to: url)
-            case "srt": try TranscriptExport.srt(session).write(to: url, atomically: true, encoding: .utf8)
-            default: try TranscriptExport.markdown(session).write(to: url, atomically: true, encoding: .utf8)
+            case "word": try TranscriptExport.docx(session, originalOnly: originalOnly).write(to: url)
+            case "srt": try TranscriptExport.srt(session, originalOnly: originalOnly).write(to: url, atomically: true, encoding: .utf8)
+            default: try TranscriptExport.markdown(session, originalOnly: originalOnly).write(to: url, atomically: true, encoding: .utf8)
             }
             return true
         } catch {

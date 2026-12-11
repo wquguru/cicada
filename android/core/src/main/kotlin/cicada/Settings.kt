@@ -32,6 +32,7 @@ class AppSettings(
     var fixMisheard: Boolean = true,
     var askNames: Boolean = true,
     var exportOn: Boolean = false,
+    var exportOriginalOnly: Boolean = false,
     var exportFolder: String = "",
     var exportName: String = "",
     var updateLastChecked: Long? = null,
@@ -58,7 +59,7 @@ class AppSettings(
         "source" to source, "overlay" to overlay, "silenceEnd" to silenceEnd, "silenceMinutes" to silenceMinutes,
         "speakerVoices" to speakerVoices, "recordAudio" to recordAudio, "speakBack" to speakBack,
         "speakVoices" to speakVoices.toSortedMap(), "fixMisheard" to fixMisheard, "askNames" to askNames,
-        "exportOn" to exportOn, "exportFolder" to exportFolder, "exportName" to exportName,
+        "exportOn" to exportOn, "exportOriginalOnly" to exportOriginalOnly, "exportFolder" to exportFolder, "exportName" to exportName,
         "updateLastChecked" to updateLastChecked, "updateNotified" to updateNotified,
     )
 
@@ -96,7 +97,7 @@ class AppSettings(
                             speakBack = o["speakBack"].bool() ?: true, speakVoices = strings(o["speakVoices"]),
                             fixMisheard = o["fixMisheard"].bool() ?: true, askNames = o["askNames"].bool() ?: true,
                             exportOn = o["exportOn"].bool() ?: false, exportFolder = o["exportFolder"].str() ?: "",
-                            exportName = o["exportName"].str() ?: "",
+                            exportName = o["exportName"].str() ?: "", exportOriginalOnly = o["exportOriginalOnly"].bool() ?: false,
                             updateLastChecked = (o["updateLastChecked"] as? Number)?.toLong(), updateNotified = o["updateNotified"].str(),
                         )
                     }

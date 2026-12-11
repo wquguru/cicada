@@ -36,6 +36,7 @@ class AppSettings:
         "recordAudio": True,
         "exportOn": False,
         "exportFolder": "",
+        "exportOriginalOnly": False,
         "fixMisheard": True,
         "askNames": True,
         "speakerVoices": True,

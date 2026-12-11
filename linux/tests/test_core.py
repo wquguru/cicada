@@ -1241,6 +1241,18 @@ class Speaking(Base):
         s.sourceFile = "call.m4a"
         self.assertIn("**[00:01]**  \nHi\n", session_store.markdown(s), "an imported file names nobody")
 
+    def test_export_original_only_drops_translations(self):
+        s = Session(title="会议", startedAt=datetime(2026, 1, 1, tzinfo=timezone.utc), lines=[
+            TranscriptLine(id="h1-1", t=1, src="Hi", dst="你好", srcLang="en", dstLang="zh-CN")])
+        both = session_store.markdown(s)
+        only = session_store.markdown(s, original_only=True)
+        self.assertIn("> 你好", both)
+        self.assertNotIn("你好", only)
+        self.assertIn("Hi", only)
+        self.assertEqual(both, session_store.markdown(s, original_only=False))
+        self.assertFalse(AppSettings().exportOriginalOnly)
+        self.assertTrue(AppSettings(exportOriginalOnly=True).exportOriginalOnly)
+
     def test_drops_the_other_sides_voice_heard_through_the_speakers(self):
         class Listening:
             listening = True

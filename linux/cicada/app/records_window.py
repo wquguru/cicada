@@ -521,7 +521,7 @@ class RecordsWindow(Gtk.Window):
         row = ui.hbox(8)
         row.pack_start(title, True, True, 0)
         row.pack_end(self._more_menu(s), False, False, 0)
-        row.pack_end(ui.button(L("导出…"), lambda: self.export(s), "outline", "document-save-symbolic"), False, False, 0)
+        row.pack_end(self._export_button(s), False, False, 0)
         row.pack_end(self._share_button(s), False, False, 0)
         heads = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=40)
         heads.set_homogeneous(True)
@@ -769,7 +769,7 @@ class RecordsWindow(Gtk.Window):
         actions = ui.hbox(8)
         actions.set_valign(Gtk.Align.START)
         actions.pack_start(self._share_button(s), False, False, 0)
-        actions.pack_start(ui.button(L("导出…"), lambda: self.export(s), "outline", "document-save-symbolic"), False, False, 0)
+        actions.pack_start(self._export_button(s), False, False, 0)
         actions.pack_start(self._more_menu(s), False, False, 0)
         top.pack_end(actions, False, False, 0)
         d.pack_start(top, False, False, 0)
@@ -1791,6 +1791,25 @@ class RecordsWindow(Gtk.Window):
         if s is not None and share_dialog.can_share(self.app, s):
             share_dialog.open_for(self.app, s, self)
 
+    def _export_button(self, s) -> Gtk.Button:
+        menu = Gtk.Menu()
+        item = Gtk.MenuItem(label=L("导出 Markdown…"))
+        item.connect("activate", lambda _i: self.export(s))
+        menu.append(item)
+        only = Gtk.CheckMenuItem.new_with_label(L("只导出原文"))
+        only.set_active(self.app.settings.exportOriginalOnly)
+
+        def toggled(w):
+            self.app.settings.exportOriginalOnly = w.get_active()
+            self.app.settings.save()
+        only.connect("toggled", toggled)
+        menu.append(only)
+        menu.show_all()
+        b = ui.button(L("导出…"), lambda: None, "outline", "document-save-symbolic")
+        b.connect("clicked", lambda w: (only.set_active(self.app.settings.exportOriginalOnly),
+                                        menu.popup_at_widget(w, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)))
+        return b
+
     def export(self, s) -> None:
         dialog = Gtk.FileChooserDialog(title=L("导出"), transient_for=self, action=Gtk.FileChooserAction.SAVE)
         dialog.add_buttons(L("取消"), Gtk.ResponseType.CANCEL, L("保存"), Gtk.ResponseType.ACCEPT)
@@ -1804,7 +1823,8 @@ class RecordsWindow(Gtk.Window):
             return
         try:
             with open(path, "w", encoding="utf-8") as f:
-                f.write(session_store.markdown(s, voices=self.app.settings.speakerVoices))
+                f.write(session_store.markdown(s, voices=self.app.settings.speakerVoices,
+                                                original_only=self.app.settings.exportOriginalOnly))
         except OSError:
             self.toasts.show(L("保存失败"))
             return
