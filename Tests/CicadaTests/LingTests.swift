@@ -158,6 +158,18 @@ final class LingStub: URLProtocol, @unchecked Sendable {
         #expect(!ling.notesApart && ling.forNotes.textModel == "x")
     }
 
+    @Test func finalNotesFromANearbyServiceGetMoreTime() {
+        let local = AIConfig(provider: .custom, base: URL(string: "http://127.0.0.1:8765/v1/"), textModel: "mt")
+        let cloud = AIConfig(provider: .custom, base: URL(string: "https://main.example/v1/"), textModel: "mt")
+        let notesHere = AIConfig(provider: .custom, base: URL(string: "https://main.example/v1/"), textModel: "mt",
+                                 notesBase: URL(string: "http://192.168.1.20:8000/v1/"))
+        #expect(local.notesNearby && !cloud.notesNearby && notesHere.notesNearby)
+        #expect(!AIConfig(provider: .ling, base: AIProvider.ling.base, textModel: "x").notesNearby)
+        #expect(NotesEngine.timeout(final: true, nearby: true) == NotesEngine.localFinalTimeout)
+        #expect(NotesEngine.timeout(final: true, nearby: false) == 90)
+        #expect(NotesEngine.timeout(final: false, nearby: true) == 90)
+    }
+
     // MARK: Retries
 
     @Test func finalNotesKeepRetryingForAboutAMinute() {

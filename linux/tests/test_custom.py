@@ -352,6 +352,16 @@ class NotesApart(Base):
             ling.chat("y", "Translate.", TRANSLATE)
         self.assertEqual(INVALID, ling.key_state)
 
+    def test_final_notes_from_a_nearby_service_get_more_time(self):
+        from cicada.core.notes import LOCAL_FINAL_TIMEOUT, timeout_for
+        self.assertTrue(providers.AIConfig(providers.CUSTOM, "http://127.0.0.1:8765/v1/", "mt", "h").notes_nearby)
+        self.assertFalse(providers.AIConfig(providers.CUSTOM, MAIN, "mt", "h").notes_nearby)
+        self.assertTrue(providers.AIConfig(providers.CUSTOM, MAIN, "mt", "h", notes_base="http://192.168.1.20:8000/v1/").notes_nearby)
+        self.assertFalse(providers.AIConfig(providers.LING, providers.LING.base, "x", "h").notes_nearby)
+        self.assertEqual(LOCAL_FINAL_TIMEOUT, timeout_for(True, True))
+        self.assertEqual(90.0, timeout_for(True, False))
+        self.assertEqual(90.0, timeout_for(False, True))
+
     def test_notes_fall_back_to_translation_until_set(self):
         plain = providers.AIConfig(providers.CUSTOM, MAIN, "mt", "h")
         self.assertFalse(plain.notes_apart)

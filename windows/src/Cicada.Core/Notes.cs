@@ -137,7 +137,7 @@ public sealed class NotesEngine
             var next = final ? await LongFinal(lines, names, lang, startedAt) : null;
             for (int attempt = 1; next is null && attempt <= (final || fresh ? 2 : 1); attempt++)
             {
-                var raw = await ling.Chat(prompt, $"Update the notes. Write them in {lang}.", Priority.Notes, json: true, maxTokens: 6000, timeout: 90, patient: final);
+                var raw = await ling.Chat(prompt, $"Update the notes. Write them in {lang}.", Priority.Notes, json: true, maxTokens: 6000, timeout: Timeout(final, ling.Config.NotesNearby), patient: final);
                 var parsed = Parse(raw, lines.Select(l => l.T).ToList(), startedAt);
                 if (parsed is null) break;
                 if (Written(parsed, lang)) { next = parsed; break; }
@@ -220,9 +220,10 @@ public sealed class NotesEngine
         if (parts.Count <= 1) return null;
         var started = DateTime.UtcNow;
         var times = lines.Select(l => l.T).ToList();
+        var timeout = Timeout(true, ling.Config.NotesNearby);
         async Task<string?> Ask(string prompt, string instruction)
         {
-            try { return await ling.Chat(prompt, instruction, Priority.Notes, json: true, maxTokens: 6000, timeout: 90); }
+            try { return await ling.Chat(prompt, instruction, Priority.Notes, json: true, maxTokens: 6000, timeout: timeout); }
             catch (Exception e) { Log.Debug($"notes: long final call failed {e.Message}"); return null; }
         }
         var replies = await Task.WhenAll(parts.Select((r, i) =>
@@ -419,6 +420,9 @@ public sealed class NotesEngine
     }
 
     // MARK: Long meetings
+
+    public const double LocalFinalTimeout = 300;
+    public static double Timeout(bool final, bool nearby) => final && nearby ? LocalFinalTimeout : 90;
 
     public const double SplitMinutes = 100, PartMinutes = 60;
     public static List<Range> Parts(IReadOnlyList<TranscriptLine> lines)

@@ -102,6 +102,8 @@ public sealed record AIConfig(AIProvider Provider, string? Base, string TextMode
 {
     public bool NotesApart => Provider.Id == "custom" && (NotesModel is not null || NotesBase is not null || NotesOwnService);
 
+    public bool NotesNearby => Provider.Id == "custom" && ForNotes.Base is { } b && AIProvider.IsNearby(b);
+
     public AIConfig ForNotes => !NotesApart ? this : this with { TextModel = NotesModel ?? TextModel, Base = NotesBase ?? Base };
 
     public bool IsLing => Provider.Id == "ling";
