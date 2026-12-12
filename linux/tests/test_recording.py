@@ -14,6 +14,7 @@ sys.path.insert(0, HERE)
 import test_core as tc  # noqa: E402
 from cicada.core import aac  # noqa: E402
 from cicada.core.audio import RATE, PcmAudioSource  # noqa: E402
+from cicada.core.ling import Response  # noqa: E402
 from cicada.core.listen import ListenEngine, RoomMix  # noqa: E402
 from array import array  # noqa: E402
 from cicada.core.models import TranscriptLine  # noqa: E402
@@ -140,6 +141,127 @@ class Recording(tc.Base):
         engine.start(src, "file")
         self.assertFalse(engine.recording)
         engine.stop()
+
+
+class NothingWrittenDown(tc.Base):
+    def meeting(self, main, room=None, recorded=True):
+        ling = tc.client(tc.Fake(lambda body: Response(401, "{}")))
+        tc.LingClient.spacing = 0.02
+        store = SessionStore()
+        engine = ListenEngine(ling, Translator(ling), store, NotesEngine(ling, store), AppSettings(target="zh-CN"))
+        rec = FakeRecorder()
+
+        def recorder(sid):
+            path = aac.partial(store.audio_path(sid))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(adts(5))
+            return rec
+        engine.recorder = recorder if recorded else (lambda sid: None)
+        sources = [PcmAudioSource(lambda: main, speed=0)] + ([PcmAudioSource(lambda: room, speed=0)] if room is not None else [])
+        done = [threading.Event() for _ in sources]
+        for src, d in zip(sources, done):
+            src.on_ended = lambda why, d=d: d.set()
+        engine.start(sources[0], "file" if room is None else "both")
+        if room is not None:
+            engine.start_room(sources[1], gated=False)
+        for d in done:
+            d.wait(10)
+        time.sleep(0.5)
+        sid = engine.session_id
+        engine.stop()
+        engine._pool.shutdown(wait=True)
+        engine.notes._work.shutdown(wait=True)
+        store.flush()
+        return store, sid, rec
+
+    def test_speech_the_ai_service_could_not_write_down_keeps_its_recording(self):
+        store, sid, rec = self.meeting(tc.concat(tc.tone(4.0), tc.silence(1.0)))
+        s = SessionStore().get(sid)
+        self.assertIsNotNone(s, "the recording is all that's left of this meeting")
+        self.assertEqual(([], True, store.audio_path(sid)), (s.lines, s.hasAudio, s.sourcePath))
+        self.assertTrue(os.path.isfile(aac.partial(store.audio_path(sid))))
+        self.assertTrue(rec.finished.is_set())
+
+    def test_speech_heard_only_in_the_room_counts_too(self):
+        _store, sid, _rec = self.meeting(tc.silence(5.0), room=tc.concat(tc.tone(4.0, amp=0.2), tc.silence(1.0)))
+        s = SessionStore().get(sid)
+        self.assertIsNotNone(s)
+        self.assertEqual(([], True), (s.lines, s.room))
+
+    def test_a_moment_of_sound_is_not_a_meeting(self):
+        store, sid, _rec = self.meeting(tc.concat(tc.tone(1.0), tc.silence(4.0)))
+        self.assertIsNone(store.get(sid))
+        self.assertFalse(os.path.exists(os.path.dirname(store.audio_path(sid))))
+
+    def test_without_a_recording_there_is_nothing_to_keep(self):
+        store, sid, _rec = self.meeting(tc.concat(tc.tone(4.0), tc.silence(1.0)), recorded=False)
+        self.assertIsNone(store.get(sid))
+
+
+class Crashed(tc.Base):
+    def crash(self, hour, frames=None, room=False):
+        store = SessionStore()
+        s = store.begin(datetime(2026, 1, 1, hour, tzinfo=timezone.utc))
+        if room:
+            store.mark_room(s.id)
+            store._timer.cancel()
+            store.flush()
+        path = store.audio_path(s.id)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if frames is not None:
+            with open(aac.partial(path), "wb") as f:
+                f.write(adts(frames))
+        return s, path
+
+    def test_a_recording_cut_off_by_a_crash_is_in_meetings_after_a_relaunch(self):
+        s, path = self.crash(2, frames=500)
+        store = SessionStore()
+        got = store.get(s.id)
+        self.assertIsNotNone(got, "the recording is all that's left of this meeting")
+        self.assertEqual((s.title, s.startedAt, [], True, path, 32.0),
+                         (got.title, got.startedAt, got.lines, got.hasAudio, got.sourcePath, got.duration))
+        self.assertEqual([s.id], store.unfinished_audio())
+        os.replace(aac.partial(path), path)
+        self.assertIsNotNone(SessionStore().get(s.id), "finished, it is still a meeting")
+
+    def test_a_crash_in_the_first_seconds_leaves_nothing(self):
+        crashed = [self.crash(hour, frames) for hour, frames in ((2, None), (3, 0), (4, 40))]
+        store = SessionStore()
+        for s, path in crashed:
+            self.assertIsNone(store.get(s.id))
+            self.assertFalse(os.path.exists(os.path.dirname(path)))
+
+    def test_a_room_meeting_cut_off_before_its_first_line_is_judged_the_same(self):
+        kept, path = self.crash(2, frames=500, room=True)
+        empty, gone = self.crash(3, room=True)
+        store = SessionStore()
+        got = store.get(kept.id)
+        self.assertEqual(([], True, True, path, 32.0), (got.lines, got.room, got.hasAudio, got.sourcePath, got.duration))
+        self.assertIsNone(store.get(empty.id))
+        self.assertFalse(os.path.exists(os.path.dirname(gone)))
+
+    def test_a_finished_recording_without_its_record_is_left_alone(self):
+        s, path = self.crash(2)
+        with open(path, "wb") as f:
+            f.write(b"m4a")
+        self.assertIsNone(SessionStore().get(s.id))
+        self.assertTrue(os.path.isfile(path))
+
+    def test_a_recording_an_earlier_launch_already_finished_stays_in_meetings(self):
+        store = SessionStore()
+        s = store.begin(datetime(2026, 1, 1, 2, tzinfo=timezone.utc))
+        store.mark_room(s.id)
+        store.set_has_audio(s.id)
+        store._timer.cancel()
+        store.flush()
+        path = store.audio_path(s.id)
+        with open(path, "wb") as f:
+            f.write(b"m4a")
+        got = SessionStore().get(s.id)
+        self.assertIsNotNone(got, "earlier versions listed it with its recording")
+        self.assertEqual(([], True, True), (got.lines, got.room, got.hasAudio))
+        self.assertTrue(os.path.isfile(path))
 
 
 def loud(pcm, a, b):
