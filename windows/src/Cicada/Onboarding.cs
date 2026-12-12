@@ -189,7 +189,7 @@ sealed class Onboarding : Window
         {
             var ling = Ui.LinkText(L("‹ 还是用 Ling"), () => Switch("ling"));
             ling.Foreground = Palette.Secondary;
-            left = Ui.Row(16, ling, Ui.Row(8, Ui.Icon(Icons.Lock, 14, Palette.Secondary), Ui.Text(LF("仅保存在本机当前账户下，仅发送至 %@", app.Ling.Config.Name), 13, Palette.Secondary, wrap: false)));
+            left = Ui.Row(16, ling, Ui.Row(8, Ui.Icon(Icons.Lock, 14, Palette.Secondary), Ui.Text(LF("仅保存在本机当前账户下，仅发送至 %@", app.Settings.AiProvider != "custom" ? app.Ling.Config.Name : app.Ling.ServiceHost.Length > 0 ? app.Ling.ServiceHost : L("你填的地址")), 13, Palette.Secondary, wrap: false)));
         }
         else if (step == 0)
         {
@@ -257,7 +257,7 @@ sealed class Onboarding : Window
     // MARK: 1 · 用其他服务 (OnboardingKey.swift › otherEntry)
 
     bool Other => app.Settings.AiProvider != "ling";
-    static readonly string[] Others = ["openrouter", "zenmux"];
+    static readonly string[] Others = ["openrouter", "zenmux", "custom"];
 
     void Switch(string provider)
     {
@@ -269,7 +269,7 @@ sealed class Onboarding : Window
     FrameworkElement OtherStep()
     {
         var p = app.Ling.Provider;
-        var choices = Ui.Segmented(Others.Select(id => (id, AIProvider.Named(id).Name)), Others.Contains(p.Id) ? p.Id : Others[0],
+        var choices = Ui.Segmented(Others.Select(id => (id, L(AIProvider.Named(id).Name))), Others.Contains(p.Id) ? p.Id : Others[0],
             v => { if (v != app.Settings.AiProvider) Switch(v); });
         UIElement top = choices;
         if (p.Site is { } site)
@@ -279,11 +279,24 @@ sealed class Onboarding : Window
             top = Ui.Spread(choices, open);
         }
         if (keyBox.Password.Length == 0 && keyStatus.Content is null) ShowCheck();
-        var row = KeyRow(LF("粘贴 %@ 的 key", app.Ling.Config.Name));
+        var row = p.Id == "custom" ? CustomRow() : KeyRow(LF("粘贴 %@ 的 key", app.Ling.Config.Name));
         keyStatus.Margin = new Thickness(0, 12, 0, 0);
         row.Margin = new Thickness(0, 18, 0, 0);
         var card = StepCard(new StackPanel { Children = { top, row, keyStatus } });
-        return Page(L("用其他服务"), L("听、纪要和翻译都能用，模型已经选好。"), card);
+        return Page(L("用其他服务"), p.Id == "custom" ? L("每样可以接不同的机器；这台电脑和局域网里的服务可以用 http。") : L("听、纪要和翻译都能用，模型已经选好。"), card);
+    }
+
+    DockPanel CustomRow()
+    {
+        var words = Ui.Text(L("地址、key 和模型在设置 › AI 服务里填，填好会自动检查。"), 13, Palette.Secondary);
+        words.VerticalAlignment = VerticalAlignment.Center;
+        var open = Ui.Button(L("打开设置"), app.ShowAISettings, Ui.Kind.Primary, height: 40);
+        open.Margin = new Thickness(8, 0, 0, 0);
+        Detach(keyStatus);
+        var row = new DockPanel();
+        DockPanel.SetDock(open, Dock.Right);
+        row.Children.Add(open); row.Children.Add(words);
+        return row;
     }
 
     DockPanel KeyRow(string placeholder)
@@ -333,6 +346,7 @@ sealed class Onboarding : Window
     {
         var text = keyBox.Password.Trim();
         if (text.Length == 0 && app.Ling.HasKey) { Go(1); return; }
+        if (app.Settings.AiProvider == "custom") { app.ShowAISettings(); return; }
         if (!text.StartsWith("sk-")) { Status(false, L("要粘贴 sk- 开头的那串")); return; }
         if (AICheck.Owner(text) is { } whose)
         {
