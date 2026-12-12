@@ -439,7 +439,7 @@ sealed class MainWindow : Window
     }
 
     string? PageKey() => selected is not null && app.Store.Get(selected) is { } cur
-        ? $"{selected}|{tab}|{SessionStore.DisplayTitle(cur)}|{cur.Lines.Count}|{cur.Notes?.Covered}|{cur.Notes?.Final}|{app.Listen.Listening}|{app.Notes.GeneratingId == selected}|{cur.HasAudio}|{Recording.Playable(cur)}|{app.Settings.RecordAudio}|{FixKey(cur)}|{cur.Lines.Sum(l => l.Dst?.Length ?? 0)}|{FolderExportUi.Key(app, selected)}|{search.Text.Trim()}|{matchIndex}"
+        ? $"{selected}|{tab}|{SessionStore.DisplayTitle(cur)}|{cur.Lines.Count}|{cur.Notes?.Covered}|{cur.Notes?.Final}|{app.Listen.Listening}|{app.Notes.GeneratingId == selected}|{cur.HasAudio}|{Recording.Playable(cur)}|{app.Settings.RecordAudio}|{FixKey(cur)}|{SpeakerKey(cur)}|{cur.Lines.Sum(l => l.Dst?.Length ?? 0)}|{FolderExportUi.Key(app, selected)}|{search.Text.Trim()}|{matchIndex}"
         : null;
 
     void ShowDetail()
@@ -552,10 +552,25 @@ sealed class MainWindow : Window
 
     void ShowToast()
     {
-        var key = app.Fixes.Toast is { } t ? $"{t.Id}|{app.Fixes.CanUndo}" : null;
+        var key = app.Fixes.Toast is { } t ? $"{t.Id}|{app.Fixes.CanUndo}" : speakerUndo is not null ? $"speakers|{speakerEdits}" : null;
         if (key == toastKey && toastHost.Content is not null == (key is not null)) return;
         toastKey = key;
-        toastHost.Content = FixViews.Toast(app.Fixes);
+        toastHost.Content = app.Fixes.Toast is not null ? FixViews.Toast(app.Fixes) : speakerUndo is { } u ? FixViews.Toast(u.Text, u.Undo) : null;
+    }
+
+    (string Text, Action Undo)? speakerUndo;
+    int speakerEdits;
+
+    async void SpeakerEdited(string text, string id, SessionStore.SpeakerState? before)
+    {
+        if (before is null) return;
+        var edit = ++speakerEdits;
+        speakerUndo = (text, () => { speakerUndo = null; app.Store.RestoreSpeakers(id, before); ShowToast(); });
+        ShowToast();
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        if (edit != speakerEdits) return;
+        speakerUndo = null;
+        ShowToast();
     }
 
     StackPanel Tools(Session s, bool live)
@@ -704,6 +719,139 @@ sealed class MainWindow : Window
         if (app.Store.Get(id)?.Lines.FirstOrDefault(l => l.Id == line) is { } l) EditLine(l, l.Shown);
     }
 
+    static string SpeakerKey(Session s) => string.Join(",", s.VoiceNames?.Select(kv => $"{kv.Key}={kv.Value}") ?? Enumerable.Empty<string>()) + "|" + string.Join(",", s.Lines.Select(l => l.Voice));
+
+    FrameworkElement SpeakerStrip(Session s, Dictionary<int, int> numbers, Dictionary<int, string> names)
+    {
+        var chips = new WrapPanel();
+        foreach (var (voice, n) in numbers.OrderBy(kv => kv.Value))
+        {
+            var label = Ui.Text(names.GetValueOrDefault(n) ?? LF("说话人 %lld", n), 11, Palette.Speaker(n), FontWeights.Bold, wrap: false);
+            var dot = (System.Windows.Shapes.Shape)Ui.Dot(Palette.Speaker(n), 6);
+            var tint = new SolidColorBrush(Palette.Speaker(n).Color) { Opacity = 0.08 };
+            var chip = new Border
+            {
+                Height = 22, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 6, 6), CornerRadius = new CornerRadius(11),
+                Background = tint, Cursor = System.Windows.Input.Cursors.Hand, Child = Ui.Row(5, dot, label),
+                ToolTip = L("改名字，或和别人合并"),
+            };
+            void Mark(bool on)
+            {
+                chip.Background = on ? Palette.Speaker(n) : tint;
+                label.Foreground = on ? Brushes.White : Palette.Speaker(n);
+                dot.Fill = on ? Brushes.White : Palette.Speaker(n);
+            }
+            chip.MouseLeftButtonUp += (_, e) => { e.Handled = true; Mark(true); SpeakerEditor(chip, s, voice, numbers, names, () => Mark(false)); };
+            chips.Children.Add(chip);
+        }
+        var off = Ui.LinkText(L("不准？关掉"), () => { app.Settings.SpeakerVoices = false; app.Settings.Save(); app.SettingsChanged(); ShowDetail(); }, 11);
+        off.ToolTip = L("关掉说话人识别，记录里的名字一起收起");
+        off.Foreground = Palette.Secondary;
+        off.Margin = new Thickness(8, 3, 0, 0);
+        off.VerticalAlignment = VerticalAlignment.Top;
+        DockPanel.SetDock(off, Dock.Right);
+        return new DockPanel { Margin = new Thickness(0, 0, 0, 12), Children = { off, chips } };
+    }
+
+    void SpeakerEditor(FrameworkElement chip, Session s, int voice, Dictionary<int, int> numbers, Dictionary<int, string> names, Action closed)
+    {
+        string Who(int v) => names.GetValueOrDefault(numbers[v]) ?? LF("说话人 %lld", numbers[v]);
+        var n = numbers[voice];
+        var popup = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = chip, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true,
+        };
+        popup.Closed += (_, _) => closed();
+        var box = new StackPanel { Width = 300 };
+        System.Windows.Documents.TextElement.SetFontFamily(box, Palette.Font);
+        var head = Ui.Row(6, Ui.Dot(Palette.Speaker(n), 8), Ui.Text(Who(voice), 14, Palette.Ink, FontWeights.Bold, wrap: false),
+            Ui.Text(LF("说了 %lld 句", s.Lines.Count(l => l.Voice == voice)), 11, Palette.Tertiary, wrap: false));
+        box.Children.Add(head);
+        var whoLabel = Ui.Text(L("是谁"), 11, Palette.Secondary, FontWeights.Bold, wrap: false);
+        whoLabel.Margin = new Thickness(0, 12, 0, 6);
+        box.Children.Add(whoLabel);
+        var entry = new TextBox { Text = names.GetValueOrDefault(n) ?? "" };
+        var hint = Ui.Text(L("输入名字"), 13, Palette.Tertiary, wrap: false);
+        hint.IsHitTestVisible = false; hint.VerticalAlignment = VerticalAlignment.Center; hint.Margin = new Thickness(10, 0, 0, 0);
+        hint.Visibility = entry.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        entry.TextChanged += (_, _) => hint.Visibility = entry.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Ui.StyleField(entry);
+        entry.FontSize = 13;
+        var field = Ui.FieldFrame(new Grid { Children = { entry, hint } }, entry);
+        field.Height = 32;
+        box.Children.Add(field);
+
+        void Apply()
+        {
+            popup.IsOpen = false;
+            var name = entry.Text.Trim();
+            if (s.VoiceNames?.ContainsKey(voice.ToString(System.Globalization.CultureInfo.InvariantCulture)) != true && name.Length == 0) return;
+            var before = Who(voice);
+            var snap = app.Store.Speakers(s.Id);
+            app.Store.SetVoiceName(s.Id, voice, name.Length == 0 ? null : name);
+            var after = app.Store.Get(s.Id) is { } now ? SpeakerLabels.Names(now).GetValueOrDefault(n) ?? LF("说话人 %lld", n) : before;
+            if (after != before) SpeakerEdited(LF("%@ 已改成 %@", before, after), s.Id, snap);
+        }
+        void Merge(int other)
+        {
+            popup.IsOpen = false;
+            var text = LF("%@ 已并入 %@", Who(voice), Who(other));
+            var snap = app.Store.Speakers(s.Id);
+            if (app.Listen.Listening && app.Listen.SessionId == s.Id) app.Listen.MergeVoice(voice, other);
+            app.Store.MergeVoice(s.Id, voice, other);
+            SpeakerEdited(text, s.Id, snap);
+        }
+        entry.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; Apply(); } };
+
+        var others = numbers.Where(kv => kv.Key != voice).OrderBy(kv => kv.Value).Select(kv => kv.Key).ToList();
+        if (others.Count > 0)
+        {
+            var same = Ui.Text(L("其实是同一个人"), 11, Palette.Secondary, FontWeights.Bold, wrap: false);
+            same.Margin = new Thickness(0, 14, 0, 6);
+            box.Children.Add(same);
+            var merges = new WrapPanel();
+            foreach (var other in others.Take(3))
+                merges.Children.Add(Pick(LF("并入 %@", Who(other)), () => Merge(other)));
+            if (others.Count > 3)
+            {
+                var menu = new ContextMenu { FontFamily = Palette.Font };
+                foreach (var other in others.Skip(3))
+                {
+                    var item = new MenuItem { Header = LF("并入 %@", Who(other)) };
+                    item.Click += (_, _) => Merge(other);
+                    menu.Items.Add(item);
+                }
+                Button? more = null;
+                more = Pick(L("更多"), () => { menu.PlacementTarget = more; menu.IsOpen = true; });
+                merges.Children.Add(more);
+            }
+            box.Children.Add(merges);
+        }
+        var cancel = Small(Ui.Button(L("取消"), () => popup.IsOpen = false, Ui.Kind.Standard, height: 32));
+        var done = Small(Ui.Button(L("完成"), Apply, Ui.Kind.Primary, height: 32));
+        var buttons = Ui.Row(8, cancel, done);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.Margin = new Thickness(0, 16, 0, 0);
+        box.Children.Add(buttons);
+
+        popup.Child = new Border
+        {
+            Background = Palette.Surface, BorderBrush = Palette.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(16, 14, 16, 14), Child = box,
+        };
+        popup.Opened += (_, _) => { entry.Focus(); entry.SelectAll(); };
+        popup.IsOpen = true;
+
+        static Button Pick(string text, Action act)
+        {
+            var b = Ui.Button(text, act, Ui.Kind.Standard, height: 28);
+            b.Padding = new Thickness(10, 0, 10, 0);
+            b.Margin = new Thickness(0, 0, 6, 6);
+            b.HorizontalAlignment = HorizontalAlignment.Left;
+            return b;
+        }
+    }
+
     static string FixKey(Session s) => string.Join(",", s.Lines.Where(l => l.Fixes is not null).Select(l => string.Join("", l.Fixes!.Select(f => $"{f.From}>{f.To}{(f.Ask == true ? "?" : "")}{(f.Off == true ? "x" : "")}{(f.User == true ? "u" : "")};"))));
 
     FrameworkElement Transcript(Session s)
@@ -724,7 +872,10 @@ sealed class MainWindow : Window
         var found = CurrentMatch(s);
         PlayRow? foundRow = null;
         if ((nearest is not null || found is not null) && playing) following = false;
-        foreach (var (l, who, ink, place) in NotesWindow.Speakers(s.Lines, app.Settings.SpeakerVoices))
+        var voiceNumbers = app.Settings.SpeakerVoices ? SpeakerLabels.VoiceNumbers(s.Lines) : [];
+        var names = SpeakerLabels.Names(s);
+        if (voiceNumbers.Count > 0) body.Children.Add(SpeakerStrip(s, voiceNumbers, names));
+        foreach (var (l, who, ink, place) in NotesWindow.Speakers(s.Lines, app.Settings.SpeakerVoices, names))
         {
             var editor = editingLine == l.Id ? new FixViews.Editor(l, s.Id, app.Fixes, editingStart, EditDone) : null;
             var line = NotesWindow.TranscriptRow(l, who, ink, place, play, revert: f => app.Fixes.Revert(f, l.Id, s.Id),

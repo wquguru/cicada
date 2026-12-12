@@ -35,6 +35,15 @@ public sealed class ListenEngine
     public string? SessionId { get; private set; }
     public string? Spoken => hint;
     public int Pending { get { lock (gate) return segments.Count; } }
+
+    public void MergeVoice(int from, int into)
+    {
+        lock (gate)
+        {
+            clusterer.Merge(from, into);
+            if (last?.Voice == from) last.Voice = into;
+        }
+    }
     public LingException.Kind? Problem { get; private set; }
     public int ProblemStatus { get; private set; }
     int serverErrors;

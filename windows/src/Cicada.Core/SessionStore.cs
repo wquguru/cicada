@@ -118,6 +118,60 @@ public sealed class SessionStore
 
     public void ResetTitle(string id) => Mutate(id, s => { s.Title = DefaultTitle(s.StartedAt); s.Renamed = false; });
 
+    public void SetVoiceName(string id, int voice, string? name) => Mutate(id, s =>
+    {
+        var names = s.VoiceNames is null ? new Dictionary<string, string>() : new Dictionary<string, string>(s.VoiceNames);
+        var key = voice.ToString(CultureInfo.InvariantCulture);
+        if (name is null) names.Remove(key); else names[key] = name.Trim();
+        s.VoiceNames = names.Count == 0 ? null : names;
+    });
+
+    public sealed record SpeakerState(Dictionary<string, int?> Voices, Dictionary<string, string>? Names, Dictionary<string, VoiceGuess>? Guesses);
+
+    public SpeakerState? Speakers(string id)
+    {
+        lock (gate)
+        {
+            if (!sessions.TryGetValue(id, out var s)) return null;
+            var voices = new Dictionary<string, int?>();
+            foreach (var l in s.Lines) voices[l.Id] = l.Voice;
+            return new(voices, s.VoiceNames is null ? null : new(s.VoiceNames), s.VoiceGuesses is null ? null : new(s.VoiceGuesses));
+        }
+    }
+
+    public void RestoreSpeakers(string id, SpeakerState state) => Mutate(id, s =>
+    {
+        for (int i = 0; i < s.Lines.Count; i++)
+            if (state.Voices.TryGetValue(s.Lines[i].Id, out var v) && s.Lines[i].Voice != v) { var line = s.Lines[i].Copy(); line.Voice = v; s.Lines[i] = line; }
+        s.VoiceNames = state.Names;
+        s.VoiceGuesses = state.Guesses;
+    });
+
+    public void MergeVoice(string id, int from, int into)
+    {
+        if (from == into) return;
+        string f = from.ToString(CultureInfo.InvariantCulture), t = into.ToString(CultureInfo.InvariantCulture);
+        Mutate(id, s =>
+        {
+            for (int i = 0; i < s.Lines.Count; i++)
+                if (s.Lines[i].Voice == from) { var line = s.Lines[i].Copy(); line.Voice = into; s.Lines[i] = line; }
+            if (s.VoiceNames is { } names && names.ContainsKey(f))
+            {
+                var n = new Dictionary<string, string>(names);
+                n.Remove(f, out var moved);
+                if (!n.ContainsKey(t) && moved is { Length: > 0 }) n[t] = moved;
+                s.VoiceNames = n.Count == 0 ? null : n;
+            }
+            if (s.VoiceGuesses is { } guesses && guesses.ContainsKey(f))
+            {
+                var g = new Dictionary<string, VoiceGuess>(guesses);
+                g.Remove(f, out var moved);
+                if (!g.ContainsKey(t) && moved is not null) g[t] = moved;
+                s.VoiceGuesses = g.Count == 0 ? null : g;
+            }
+        });
+    }
+
     public void End(string id, DateTimeOffset? endedAt = null)
     {
         bool empty;
