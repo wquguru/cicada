@@ -5,7 +5,7 @@ import time
 
 from test_core import Base, Fake, client, concat, content, reply, silence, tone
 
-from cicada.core.audio import PcmAudioSource
+from cicada.core.audio import AudioSource, PcmAudioSource, Wav
 from cicada.core.ling import LingClient
 from cicada.core.listen import ROOM_IDS, ListenEngine
 from cicada.core.models import TranscriptLine
@@ -117,6 +117,26 @@ def run(e, pcm, mic):
     e.stop()
 
 
+class Pushed(AudioSource):
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+
+HUM = tone(1.0, amp=0.003 * 2 ** 0.5, syllables=False)
+
+
+def hear(source, lane, seconds, sound=HUM):
+    until = lane.heard_seconds + seconds
+    for _ in range(seconds):
+        source.on_samples(sound)
+    end = time.monotonic() + 10
+    while lane.heard_seconds < until and time.monotonic() < end:
+        time.sleep(0.01)
+
+
 class Room(Base):
     QUIET = concat(silence(3.5), tone(1.0, amp=0.01), silence(1.0))
 
@@ -168,6 +188,18 @@ class Room(Base):
         time.sleep(0.3)
         e.stop()
         self.assertEqual(0, len(store.get(e.session_id).lines) if store.get(e.session_id) else 0)
+
+    def test_seconds_muted_while_i_speak_leave_the_rooms_gate_alone(self):
+        e = engine(SessionStore())
+        mic = Pushed()
+        e.start(mic, "room", mic=True)
+        hear(mic, e._main, 5)
+        e.set_muted(True)
+        hear(mic, e._main, 5)
+        e.set_muted(False)
+        e.stop()
+        e._pool.shutdown(wait=True)
+        self.assertGreater(e._main.gate.threshold, Wav.rms(HUM), "the room's hum stays under the gate")
 
 
 def h(text, start, end):
@@ -339,3 +371,51 @@ class Both(Base):
         self.assertTrue(e.listening)
         self.assertEqual(sid, e.session_id)
         e.stop()
+
+    def test_seconds_shut_for_the_computers_echo_leave_the_rooms_gate_alone(self):
+        e = both_engine(SessionStore(), "x")
+        e.start(Pushed(), "both")
+        room = Pushed()
+        e.start_room(room, gated=True)
+        lane = e._room
+        e.echo_gate.closed = lambda now: lane.heard_seconds % 2 == 1
+        hear(room, lane, 10)
+        e.stop()
+        e._pool.shutdown(wait=True)
+        self.assertGreater(lane.gate.threshold, Wav.rms(HUM), "the room's hum stays under the gate")
+
+    def test_seconds_muted_while_i_speak_leave_the_echo_gate_alone(self):
+        e = both_engine(SessionStore(), "x")
+        main, room = Pushed(), Pushed()
+        e.start(main, "both")
+        e.start_room(room, gated=True)
+        lane = e._room
+        hear(room, lane, 4)
+        e.set_muted(True)
+        speech, echo = tone(1.0), tone(1.0, amp=0.03)
+        for _ in range(4):
+            hear(main, e._main, 1, speech)
+            hear(room, lane, 1, echo)
+        e.stop()
+        e._pool.shutdown(wait=True)
+        self.assertTrue(e.echo_gate.echo, "the speakers still reach the mic")
+
+    def test_headphones_keep_the_room_open_after_seconds_muted(self):
+        e = both_engine(SessionStore(), "x")
+        main, room = Pushed(), Pushed()
+        e.start(main, "both")
+        e.start_room(room, gated=True)
+        lane = e._room
+        hear(room, lane, 4)
+        speech = tone(1.0)
+        for _ in range(4):
+            hear(main, e._main, 1, speech)
+            hear(room, lane, 1)
+        learned = e.echo_gate.echo
+        e.set_muted(True)
+        time.sleep(EchoGate.quiet_after + 0.05)
+        hear(room, lane, 4)
+        e.stop()
+        e._pool.shutdown(wait=True)
+        self.assertFalse(learned, "headphones: the speakers don't reach the mic")
+        self.assertFalse(e.echo_gate.echo, "seconds muted while I speak leave that alone")
