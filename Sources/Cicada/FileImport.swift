@@ -187,7 +187,8 @@ final class FileImporter: ObservableObject {
                     voices?.tag(line.id, from: line.t, to: k + 1 < sentences.count ? sentences[k + 1].t : end)
                 }
             }
-            if !Recognition.legacy, !Recognition.cloudOnly, Recognition.host == nil, #available(macOS 26, *) {
+            if !Recognition.legacy, !Recognition.cloudOnly, Recognition.host == nil, !Recognition.usesDictation(lang.locale),
+               #available(macOS 26, *) {
                 let transcriber = SpeechTranscriber(locale: Locale(identifier: lang.locale), transcriptionOptions: [],
                                                     reportingOptions: [], attributeOptions: [.audioTimeRange])
                 let file = try AVAudioFile(forReading: pcm)
