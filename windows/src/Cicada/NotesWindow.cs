@@ -339,9 +339,10 @@ sealed class NotesWindow : Window
         }
         else
         {
-            var lines = app.Store.Get(listen.SessionId!)?.Lines ?? [];
+            var shown = app.Store.Get(listen.SessionId!);
+            var lines = shown?.Lines ?? [];
             var number = app.Settings.SpeakerVoices && line.Speaker == "them" && SpeakerLabels.Numbers(lines).TryGetValue(line.Id, out var n) ? n : (int?)null;
-            var who = line.Speaker == "me" ? L("你 · 同传") : number is { } k ? LF("说话人 %lld", k) : Ui.SpokenName(line.SrcLang);
+            var who = line.Speaker == "me" ? L("你 · 同传") : number is { } k ? (shown is null ? null : SpeakerLabels.Names(shown).GetValueOrDefault(k)) ?? LF("说话人 %lld", k) : Ui.SpokenName(line.SrcLang);
             var whoRow = Ui.Row(8, Ui.Text(who, 12, NightAccent, wrap: false));
             whoRow.Children.Add(Gap(Ui.Text(listen.Listening && listen.Pending > 0 ? L("正在说") : Languages.Clock(line.T), 12, Palette.NightText, wrap: false), 8));
             stack.Children.Add(whoRow);
@@ -511,11 +512,12 @@ sealed class NotesWindow : Window
 
     FrameworkElement Transcript()
     {
-        var lines = app.Listen.SessionId is { } id ? app.Store.Get(id)?.Lines ?? [] : [];
+        var shown = app.Listen.SessionId is { } id ? app.Store.Get(id) : null;
+        var lines = shown?.Lines ?? [];
         var body = new StackPanel();
         var sid = app.Listen.SessionId;
         var latest = lines.Count > 0 ? lines[^1].Id : null;
-        foreach (var (l, who, ink, place) in Speakers(lines, app.Settings.SpeakerVoices))
+        foreach (var (l, who, ink, place) in Speakers(lines, app.Settings.SpeakerVoices, shown is null ? null : SpeakerLabels.Names(shown)))
             body.Children.Add(TranscriptRow(l, who, ink, place, revert: sid is null ? null : f => app.Fixes.Revert(f, l.Id, sid), open: l.Id == latest && app.Listen.Listening));
         return body;
     }
@@ -678,7 +680,7 @@ sealed class NotesWindow : Window
         else
         {
             var number = app.Settings.SpeakerVoices && line.Speaker == "them" && SpeakerLabels.Numbers(session!.Lines).TryGetValue(line.Id, out var n) ? n : (int?)null;
-            var who = line.Speaker == "me" ? L("你 · 同传") : number is { } k ? LF("说话人 %lld", k) : null;
+            var who = line.Speaker == "me" ? L("你 · 同传") : number is { } k ? SpeakerLabels.Names(session!).GetValueOrDefault(k) ?? LF("说话人 %lld", k) : null;
             var top = new TextBlock { FontFamily = Palette.Font, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Palette.NightText };
             if (who is not null) top.Inlines.Add(new System.Windows.Documents.Run(who + "  ") { Foreground = NightAccent });
             if (line.Dst is not null && line.Dst != line.Src) top.Inlines.Add(new System.Windows.Documents.Run(line.Shown));

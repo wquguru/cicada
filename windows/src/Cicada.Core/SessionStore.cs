@@ -126,6 +126,27 @@ public sealed class SessionStore
         s.VoiceNames = names.Count == 0 ? null : names;
     });
 
+    public sealed record SpeakerState(Dictionary<string, int?> Voices, Dictionary<string, string>? Names, Dictionary<string, VoiceGuess>? Guesses);
+
+    public SpeakerState? Speakers(string id)
+    {
+        lock (gate)
+        {
+            if (!sessions.TryGetValue(id, out var s)) return null;
+            var voices = new Dictionary<string, int?>();
+            foreach (var l in s.Lines) voices[l.Id] = l.Voice;
+            return new(voices, s.VoiceNames is null ? null : new(s.VoiceNames), s.VoiceGuesses is null ? null : new(s.VoiceGuesses));
+        }
+    }
+
+    public void RestoreSpeakers(string id, SpeakerState state) => Mutate(id, s =>
+    {
+        for (int i = 0; i < s.Lines.Count; i++)
+            if (state.Voices.TryGetValue(s.Lines[i].Id, out var v) && s.Lines[i].Voice != v) { var line = s.Lines[i].Copy(); line.Voice = v; s.Lines[i] = line; }
+        s.VoiceNames = state.Names;
+        s.VoiceGuesses = state.Guesses;
+    });
+
     public void MergeVoice(string id, int from, int into)
     {
         if (from == into) return;

@@ -216,6 +216,23 @@ static class Tests
         store.Delete(id);
     }
 
+    public static void UndoesASpeakerMerge()
+    {
+        var store = new SessionStore();
+        var id = store.Begin().Id;
+        store.Append(id, new TranscriptLine { Id = "a", Src = "一", Voice = 0 });
+        store.Append(id, new TranscriptLine { Id = "b", Src = "二", Voice = 1 });
+        store.SetVoiceName(id, 1, "Emma");
+        var before = store.Speakers(id)!;
+        store.MergeVoice(id, 1, 0);
+        store.RestoreSpeakers(id, before);
+        var s = store.Get(id)!;
+        Equal(1, s.Lines[1].Voice, "the line is back");
+        Equal("Emma", s.VoiceNames!["1"], "and so is the name");
+        Check(!s.VoiceNames.ContainsKey("0"), "nothing left on the other voice");
+        store.Delete(id);
+    }
+
     public static void MergedVoicesClusterTogether()
     {
         var c = new VoiceClusterer();

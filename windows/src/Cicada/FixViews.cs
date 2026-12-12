@@ -184,16 +184,17 @@ static class FixViews
 
     static readonly SolidColorBrush AccentWash = Frozen(0xFE, 0xF6, 0xF3);
 
-    public static FrameworkElement? Toast(LiveFixes fixes)
+    public static FrameworkElement? Toast(LiveFixes fixes) => fixes.Toast is { } t ? Toast(t.Text, fixes.CanUndo ? fixes.Undo : null) : null;
+
+    public static FrameworkElement Toast(string text, Action? undone)
     {
-        if (fixes.Toast is not { } t) return null;
-        var row = Ui.Row(14, Ui.Text(t.Text, 13, Brushes.White, wrap: false));
-        if (fixes.CanUndo)
+        var row = Ui.Row(14, Ui.Text(text, 13, Brushes.White, wrap: false));
+        if (undone is not null)
         {
             var undo = Ui.Text(L("撤销"), 13, new SolidColorBrush(Color.FromRgb(0xFF, 0xB5, 0x9C)), FontWeights.SemiBold, wrap: false);
             undo.Cursor = Cursors.Hand;
             undo.Margin = new Thickness(14, 0, 0, 0);
-            undo.MouseLeftButtonDown += (_, e) => { e.Handled = true; fixes.Undo(); };
+            undo.MouseLeftButtonDown += (_, e) => { e.Handled = true; undone(); };
             System.Windows.Automation.AutomationProperties.SetName(undo, L("撤销"));
             row.Children.Add(undo);
         }
