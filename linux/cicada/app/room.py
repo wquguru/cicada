@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import os
+import threading
 import time
 
 from ..core.ling import TTS_RATE
@@ -108,11 +109,14 @@ class _Session:
             pass
         self.wait(self.l.pa_context_unload_module(self.ctx, index, done, None))
 
-    def set_default_source(self, name: str) -> None:
+    def set_default_source(self, name: str) -> bool:
+        box = {}
+
         @_SUCCESS_CB
-        def done(_c, _ok, _u):
-            pass
+        def done(_c, ok, _u):
+            box["ok"] = ok
         self.wait(self.l.pa_context_set_default_source(self.ctx, name.encode(), done, None))
+        return bool(box.get("ok"))
 
     def set_default_sink(self, name: str) -> None:
         @_SUCCESS_CB
@@ -127,13 +131,14 @@ class _Session:
 
 
 def _saved_path() -> str:
-    return os.path.join(os.path.dirname(Paths.log()), "real-mic")
+    return os.path.join(os.path.dirname(Paths.log()), "saved-mic")
 
 
 class VirtualMic:
     def __init__(self):
         self.real_mic = self._load()
         self.on = False
+        self._lock = threading.Lock()
 
     @staticmethod
     def _load():
@@ -150,17 +155,10 @@ class VirtualMic:
         except OSError:
             pass
 
-    def leftovers(self) -> None:
-        try:
-            s = _Session()
-        except OSError:
-            return
-        try:
-            if s.ok and self._ours(s.modules()):
-                Log.d("room: removing 知了 麦克风 left by an earlier run")
-                self._give_back(s)
-        finally:
-            s.close()
+    def _forget(self) -> None:
+        if self.real_mic:
+            self.real_mic = None
+            self._save()
 
     def _give_back(self, s) -> None:
         if s.server().get("source") == MIC and self.real_mic:
@@ -173,6 +171,10 @@ class VirtualMic:
                 and (("sink_name=" + SINK) in arg or ("source_name=" + MIC) in arg)]
 
     def create(self) -> bool:
+        with self._lock:
+            return self._create()
+
+    def _create(self) -> bool:
         try:
             s = _Session()
         except OSError as e:
@@ -182,10 +184,10 @@ class VirtualMic:
             if not s.ok:
                 Log.d("room: can't reach the sound server")
                 return False
-            for index in self._ours(s.modules()):
-                s.unload(index)
-            current = s.server().get("source")
-            self.real_mic = current if current and current != MIC else self.real_mic
+            self._give_back(s)
+            if not (self.real_mic and s.set_default_source(self.real_mic)):
+                current = s.server().get("source")
+                self.real_mic = current if current and current != MIC else self.real_mic
             self._save()
             sink_desc = L("知了 · 给会议的声音").replace("'", "")
             mic_desc = L("知了 麦克风").replace("'", "")
@@ -196,6 +198,7 @@ class VirtualMic:
                 Log.d("room: modules not loaded (%s, %s)" % (a, b))
                 for index in self._ours(s.modules()):
                     s.unload(index)
+                self._forget()
                 return False
             s.set_default_source(MIC)
             self.on = True
@@ -204,7 +207,23 @@ class VirtualMic:
         finally:
             s.close()
 
+    def ready(self) -> bool:
+        if not self.on:
+            return False
+        try:
+            s = _Session()
+        except OSError:
+            return False
+        try:
+            return s.ok and bool(self._ours(s.modules()))
+        finally:
+            s.close()
+
     def remove(self) -> None:
+        with self._lock:
+            self._remove()
+
+    def _remove(self) -> None:
         try:
             s = _Session()
         except OSError:
@@ -212,9 +231,13 @@ class VirtualMic:
         try:
             if not s.ok:
                 return
-            self._give_back(s)
+            if self._ours(s.modules()):
+                self._give_back(s)
+                Log.d("room: 知了 麦克风 removed")
+            elif self.real_mic:
+                s.set_default_source(self.real_mic)
+            self._forget()
             self.on = False
-            Log.d("room: 知了 麦克风 removed")
         finally:
             s.close()
 
@@ -223,11 +246,12 @@ AEC_SINK = "cicada_aec_out"
 AEC_MIC = "cicada_aec_mic"
 TALK_SINK = "cicada_talk_out"
 TALK_MIC = "cicada_talk_mic"
+TALK_STATE = "saved-talk-sink"
 NO_AGC = 'aec_args="analog_gain_control=0 digital_gain_control=0"'
 
 
 class EchoCanceller:
-    def __init__(self, sink: str = AEC_SINK, source: str = AEC_MIC, state: str = "real-sink",
+    def __init__(self, sink: str = AEC_SINK, source: str = AEC_MIC, state: str = "saved-sink",
                  agc_off: bool = False):
         self.sink = sink
         self.source = source
@@ -235,6 +259,7 @@ class EchoCanceller:
         self.agc_off = agc_off
         self.on = False
         self.mic = None
+        self._lock = threading.Lock()
         try:
             with open(self._state_path()) as f:
                 self.real_sink = f.read().strip() or None
@@ -244,47 +269,57 @@ class EchoCanceller:
     def _state_path(self) -> str:
         return os.path.join(os.path.dirname(Paths.log()), self.state)
 
+    def _save(self) -> None:
+        try:
+            with open(self._state_path(), "w") as f:
+                f.write(self.real_sink or "")
+        except OSError:
+            pass
+
+    def _forget(self) -> None:
+        if self.real_sink:
+            self.real_sink = None
+            self._save()
+
     def _ours(self, modules) -> list:
         return [i for i, name, arg in modules if name == "module-echo-cancel" and ("sink_name=" + self.sink) in arg]
 
     def create(self, mic: str) -> str | None:
-        try:
-            s = _Session()
-        except OSError:
-            return None
-        try:
-            if not s.ok:
-                return None
-            self._give_back(s)
-            sink = s.server().get("sink")
-            if not sink or sink.startswith("cicada_"):
-                Log.d("echo cancel %s: the default output is %s, not made" % (self.sink, sink))
-                return None
-            self.real_sink = sink
+        with self._lock:
             try:
-                with open(self._state_path(), "w") as f:
-                    f.write(sink)
+                s = _Session()
             except OSError:
-                pass
-            desc = L("知了 · 防回声").replace("'", "")
-            args = ("aec_method=webrtc source_master=%s sink_master=%s source_name=%s sink_name=%s "
-                    "source_properties=\"device.description='%s'\" sink_properties=\"device.description='%s'\""
-                    % (mic, sink, self.source, self.sink, desc, desc))
-            index = s.load("module-echo-cancel", args + " " + NO_AGC) if self.agc_off else None
-            if index is None:
-                if self.agc_off:
-                    Log.d("echo cancel %s: not loaded with gain control off, again with the defaults" % self.sink)
-                index = s.load("module-echo-cancel", args)
-            if index is None:
-                Log.d("echo cancel %s: module not loaded" % self.sink)
                 return None
-            s.set_default_sink(self.sink)
-            self.on = True
-            self.mic = mic
-            Log.d("echo cancel %s: on, in front of the default output" % self.sink)
-            return self.source
-        finally:
-            s.close()
+            try:
+                if not s.ok:
+                    return None
+                self._give_back(s)
+                sink = s.server().get("sink")
+                if not sink or sink.startswith("cicada_"):
+                    Log.d("echo cancel %s: the default output is %s, not made" % (self.sink, sink))
+                    return None
+                self.real_sink = sink
+                self._save()
+                desc = L("知了 · 防回声").replace("'", "")
+                args = ("aec_method=webrtc source_master=%s sink_master=%s source_name=%s sink_name=%s "
+                        "source_properties=\"device.description='%s'\" sink_properties=\"device.description='%s'\""
+                        % (mic, sink, self.source, self.sink, desc, desc))
+                index = s.load("module-echo-cancel", args + " " + NO_AGC) if self.agc_off else None
+                if index is None:
+                    if self.agc_off:
+                        Log.d("echo cancel %s: not loaded with gain control off, again with the defaults" % self.sink)
+                    index = s.load("module-echo-cancel", args)
+                if index is None:
+                    Log.d("echo cancel %s: module not loaded" % self.sink)
+                    self._forget()
+                    return None
+                s.set_default_sink(self.sink)
+                self.on = True
+                self.mic = mic
+                Log.d("echo cancel %s: on, in front of the default output" % self.sink)
+                return self.source
+            finally:
+                s.close()
 
     def ready(self, mic: str) -> bool:
         if not self.on or mic != self.mic:
@@ -305,20 +340,24 @@ class EchoCanceller:
             s.unload(index)
 
     def remove(self) -> None:
-        try:
-            s = _Session()
-        except OSError:
-            return
-        try:
-            if s.ok:
-                had = bool(self._ours(s.modules()))
-                self._give_back(s)
-                if had:
-                    Log.d("echo cancel %s: removed" % self.sink)
-            self.on = False
-            self.mic = None
-        finally:
-            s.close()
+        with self._lock:
+            try:
+                s = _Session()
+            except OSError:
+                return
+            try:
+                if s.ok:
+                    had = bool(self._ours(s.modules()))
+                    self._give_back(s)
+                    if had:
+                        Log.d("echo cancel %s: removed" % self.sink)
+                    elif self.real_sink:
+                        s.set_default_sink(self.real_sink)
+                    self._forget()
+                self.on = False
+                self.mic = None
+            finally:
+                s.close()
 
 
 class Player:
