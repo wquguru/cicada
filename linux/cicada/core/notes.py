@@ -207,8 +207,8 @@ class NotesEngine:
             for attempt in range(1, 3 if final else 2):
                 if nxt is not None:
                     break
-                raw = self.ling.chat(p, "Update the notes. Write them in %s." % lang, NOTES, json=True, max_tokens=6000, timeout=90.0,
-                                     patient=final)
+                raw = self.ling.chat(p, "Update the notes. Write them in %s." % lang, NOTES, json=True, max_tokens=6000,
+                                     timeout=timeout_for(final, self.ling.config().notes_nearby), patient=final)
                 parsed = parse(raw, [l.t for l in lines], started_at)
                 if parsed is None:
                     break
@@ -274,13 +274,14 @@ class NotesEngine:
             return None
         started = time.time()
         times = [l.t for l in lines]
+        timeout = timeout_for(True, self.ling.config().notes_nearby)
 
         def ask(i):
             r = ranges[i]
             p = prompt(MeetingNotes(), lines[:r.stop], r.start, lang, True, names, voices, part=(i + 1, len(ranges)))
             try:
                 return self.ling.chat(p, "Write the notes for this part. Write them in %s." % lang, NOTES, json=True,
-                                      max_tokens=6000, timeout=90.0)
+                                      max_tokens=6000, timeout=timeout)
             except Exception:  # noqa: BLE001
                 return None
         with ThreadPoolExecutor(max_workers=len(ranges), thread_name_prefix="NotesPart") as pool:
@@ -298,7 +299,7 @@ class NotesEngine:
         p = merge_prompt(notes, lines, lang, voices and bool(speakers.numbers(lines)))
         for attempt in (1, 2):
             try:
-                raw = self.ling.chat(p, "Merge the notes. Write them in %s." % lang, NOTES, json=True, max_tokens=6000, timeout=90.0)
+                raw = self.ling.chat(p, "Merge the notes. Write them in %s." % lang, NOTES, json=True, max_tokens=6000, timeout=timeout)
             except Exception:  # noqa: BLE001
                 break
             merged = parse(raw, times, started_at)
@@ -467,6 +468,13 @@ def _format(language: str, voices: bool, final: bool, frozen: int) -> str:
                "returning only the topics in the current notes and at most one new one after them" if frozen > 0
                else "at most %d in total" % MAX_TOPICS,
                "" if final else "; add at most one new topic per update", language))
+
+
+LOCAL_FINAL_TIMEOUT = 300.0
+
+
+def timeout_for(final: bool, nearby: bool) -> float:
+    return LOCAL_FINAL_TIMEOUT if final and nearby else 90.0
 
 
 SPLIT_MINUTES = 100.0

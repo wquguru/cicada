@@ -120,7 +120,7 @@ class NotesEngine(private val ling: LingClient, private val store: SessionStore)
             var next: MeetingNotes? = if (final) longFinal(lines, numbers, names, lang, startedAt) else null
             for (attempt in 1..(if (final) 2 else 1)) {
                 if (next != null) break
-                val raw = ling.chat(prompt, "Update the notes. Write them in $lang.", Priority.Notes, json = true, maxTokens = 6000, timeout = 90.0, patient = final)
+                val raw = ling.chat(prompt, "Update the notes. Write them in $lang.", Priority.Notes, json = true, maxTokens = 6000, timeout = timeout(final, ling.config().notesNearby), patient = final)
                 val parsed = parse(raw, lines.map { it.t }, startedAt) ?: break
                 if (written(parsed, lang)) { next = parsed; break }
                 Log.d("notes: ${if (final) "final" else "live"} reply not in $lang (attempt $attempt), dropped")
@@ -170,6 +170,7 @@ class NotesEngine(private val ling: LingClient, private val store: SessionStore)
         if (parts.size <= 1) return null
         val started = System.currentTimeMillis()
         val times = lines.map { it.t }
+        val timeout = timeout(true, ling.config().notesNearby)
         val pool = Executors.newFixedThreadPool(parts.size) { r -> Thread(r, "NotesPart").apply { isDaemon = true } }
         val replies = try {
             pool.invokeAll(parts.mapIndexed { i, range ->
@@ -177,7 +178,7 @@ class NotesEngine(private val ling: LingClient, private val store: SessionStore)
                                     numbers = numbers, names = names, part = i + 1 to parts.size)
                 Callable {
                     try {
-                        ling.chat(prompt, "Write the notes for this part. Write them in $lang.", Priority.Notes, json = true, maxTokens = 6000, timeout = 90.0)
+                        ling.chat(prompt, "Write the notes for this part. Write them in $lang.", Priority.Notes, json = true, maxTokens = 6000, timeout = timeout)
                     } catch (e: Exception) { null }
                 }
             }).map { it.get() }
@@ -198,7 +199,7 @@ class NotesEngine(private val ling: LingClient, private val store: SessionStore)
         val prompt = mergePrompt(notes, lines, lang)
         for (attempt in 1..2) {
             val raw = try {
-                ling.chat(prompt, "Merge the notes. Write them in $lang.", Priority.Notes, json = true, maxTokens = 6000, timeout = 90.0)
+                ling.chat(prompt, "Merge the notes. Write them in $lang.", Priority.Notes, json = true, maxTokens = 6000, timeout = timeout)
             } catch (e: Exception) { break }
             val merged = parse(raw, times, startedAt) ?: break
             merged.topics = topics
@@ -355,6 +356,9 @@ class NotesEngine(private val ling: LingClient, private val store: SessionStore)
                 "- Use empty arrays when there is nothing. No markdown, no text outside the JSON."
 
         // MARK: Long meetings
+
+        const val LOCAL_FINAL_TIMEOUT = 300.0
+        fun timeout(final: Boolean, nearby: Boolean) = if (final && nearby) LOCAL_FINAL_TIMEOUT else 90.0
 
         const val SPLIT_MINUTES = 100.0
         const val PART_MINUTES = 60.0

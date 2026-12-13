@@ -2307,6 +2307,17 @@ static class Tests
         finally { LingClient.Spacing = old; }
     }
 
+    public static void FinalNotesFromANearbyServiceGetMoreTime()
+    {
+        Check(new AIConfig(AIProvider.Custom, "http://127.0.0.1:8765/v1/", "mt", "").NotesNearby, "this PC");
+        Check(!new AIConfig(AIProvider.Custom, "https://main.example/v1/", "mt", "").NotesNearby, "a cloud service");
+        Check(new AIConfig(AIProvider.Custom, "https://main.example/v1/", "mt", "", NotesBase: "http://192.168.1.20:8000/v1/").NotesNearby, "notes on the LAN");
+        Check(!new AIConfig(AIProvider.Ling, AIProvider.Ling.Base, "x", "").NotesNearby, "Ling");
+        Equal(NotesEngine.LocalFinalTimeout, NotesEngine.Timeout(true, true), "final, nearby");
+        Equal(90.0, NotesEngine.Timeout(true, false), "final, cloud");
+        Equal(90.0, NotesEngine.Timeout(false, true), "live, nearby");
+    }
+
     public static void NotesFallBackToTranslationUntilSet()
     {
         const string b = "https://main.example/v1/";

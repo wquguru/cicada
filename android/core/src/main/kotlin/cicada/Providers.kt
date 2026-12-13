@@ -156,6 +156,8 @@ class AIConfig(
         AIConfig(provider, notesBase ?: base, notesModel ?: textModel, hearModel, voiceModel, voiceBase, customVoice, hearBase,
                  notesModel, notesBase, notesOwnService, notesBadAddress)
 
+    val notesNearby get() = provider.id == "custom" && forNotes.base?.let { Providers.isNearby(it) } == true
+
     val isLing get() = provider.id == "ling"
     val hasVoices get() = voiceModel != null && voiceBase != null
 

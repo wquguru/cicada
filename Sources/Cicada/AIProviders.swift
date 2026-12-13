@@ -128,6 +128,8 @@ struct AIConfig: Equatable {
 
     var notesApart: Bool { provider.id == .custom && (notesModel != nil || notesBase != nil || notesOwnService) }
 
+    var notesNearby: Bool { provider.id == .custom && forNotes.base.map { AIProvider.isNearby($0.absoluteString) } == true }
+
     var forNotes: AIConfig {
         guard notesApart else { return self }
         var c = self

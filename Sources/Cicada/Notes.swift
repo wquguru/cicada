@@ -264,7 +264,7 @@ final class NotesEngine: ObservableObject {
             var next = final ? await longFinal(lines, names: names, known: known, language: lang, startedAt: session.lines.first?.t ?? 0) : nil
             for attempt in 1...(final || fresh ? 2 : 1) where next == nil {
                 let raw = try await ling.chat(content: prompt, instruction: "Update the notes. Write them in \(lang).",
-                                              priority: .notes, json: true, maxTokens: 6000, timeout: 90, patient: final)
+                                              priority: .notes, json: true, maxTokens: 6000, timeout: Self.timeout(final: final, nearby: ling.config().notesNearby), patient: final)
                 guard let parsed = Self.parse(raw, times: lines.map(\.t), startedAt: session.lines.first?.t ?? 0) else { break }
                 if Self.written(parsed, in: lang) { next = parsed; break }
                 debugLog("notes: \(final ? "final" : "live") reply not in \(lang) (attempt \(attempt)), dropped")
@@ -319,6 +319,7 @@ final class NotesEngine: ObservableObject {
         guard parts.count > 1 else { return nil }
         let started = Date()
         let times = lines.map(\.t)
+        let timeout = Self.timeout(final: true, nearby: ling.config().notesNearby)
         var replies = [String?](repeating: nil, count: parts.count)
         await withTaskGroup(of: (Int, String?).self) { group in
             for (i, range) in parts.enumerated() {
@@ -326,7 +327,7 @@ final class NotesEngine: ObservableObject {
                                          language: lang, final: true, names: names, part: (i + 1, parts.count), known: known)
                 group.addTask { [ling] in
                     let raw = try? await ling.chat(content: prompt, instruction: "Write the notes for this part. Write them in \(lang).",
-                                                   priority: .notes, json: true, maxTokens: 6000, timeout: 90)
+                                                   priority: .notes, json: true, maxTokens: 6000, timeout: timeout)
                     return (i, raw)
                 }
             }
@@ -349,7 +350,7 @@ final class NotesEngine: ObservableObject {
         let prompt = Self.mergePrompt(parts: notes, lines: lines, language: lang, voices: voices)
         for attempt in 1...2 {
             guard let raw = try? await ling.chat(content: prompt, instruction: "Merge the notes. Write them in \(lang).",
-                                                 priority: .notes, json: true, maxTokens: 6000, timeout: 90),
+                                                 priority: .notes, json: true, maxTokens: 6000, timeout: timeout),
                   var merged = Self.parse(raw, times: times, startedAt: startedAt) else { break }
             merged.topics = topics
             if Self.written(merged, in: lang) {
@@ -521,6 +522,9 @@ final class NotesEngine: ObservableObject {
     }
 
     // MARK: Long meetings
+
+    static let localFinalTimeout = 300.0
+    static func timeout(final: Bool, nearby: Bool) -> TimeInterval { final && nearby ? localFinalTimeout : 90 }
 
     static let splitMinutes = 100.0
     static let partMinutes = 60.0
