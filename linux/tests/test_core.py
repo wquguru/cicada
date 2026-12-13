@@ -29,7 +29,7 @@ from cicada.core import session_store  # noqa: E402
 from cicada.core.session_store import SessionStore  # noqa: E402
 from cicada.core.settings import AppSettings  # noqa: E402
 from cicada.core.support import Paths  # noqa: E402
-from cicada.core.translator import Heard, Translator, clean_translation, hear_tokens, is_noise, parse_heard, parse_interpretation  # noqa: E402
+from cicada.core.translator import Heard, Translator, clean_translation, hear_instruction, hear_prompt, hear_tokens, interpret_instruction, interpret_prompt, is_noise, parse_heard, parse_interpretation  # noqa: E402
 from cicada.core.ling import StreamResponse  # noqa: E402
 from cicada.core.speak import SpeakEngine  # noqa: E402
 from cicada.core import speakers  # noqa: E402
@@ -349,6 +349,26 @@ class Hearing(Base):
         self.assertFalse(is_noise(spoken, 4.0))
         self.assertIsNone(parse_heard("LANG: zh-CN\nORIGINAL: 嗯，嗯，嗯，嗯，嗯，嗯。\nTRANSLATION: 嗯，嗯，嗯，嗯，嗯，嗯。", "zh-CN", None))
         self.assertEqual((800, 380, 800), (hear_tokens(0), hear_tokens(8.0), hear_tokens(30.0)))
+
+    def test_drops_what_a_room_mic_made_up(self):
+        for o in ("So.", "Just.", "You.", "Click.", "Click. Click.", "So, just.", "Um, so."):
+            self.assertTrue(is_noise(o), o)
+        for o in ("Yes.", "No.", "Okay.", "Yeah.", "Thank you.", "Thanks.", "So good.", "Just a second.", "You know what?",
+                  "What?", "Sorry.", "That's true.", "I think I have to go."):
+            self.assertFalse(is_noise(o), o)
+
+    def test_drops_the_prompt_heard_back(self):
+        def heard(o):
+            return parse_heard("LANG: en\nORIGINAL: %s\nTRANSLATION: %s" % (o, o), "en", None)
+        self.assertIsNone(heard("You transcribe and interpret meeting audio into English."))
+        prompt = hear_prompt("ja", "zh-CN", ["Cicada"]) + "\n" + hear_instruction("ja")
+        for s in (s.strip() for s in re.split(r"[\n.;]", prompt)):
+            if sum(c.isalpha() for c in s) > 12:
+                self.assertIsNone(heard(s), s)
+        self.assertIsNone(heard(" ".join(prompt.split("\n"))))
+        for o in ("Let's interpret the numbers for the meeting.", "我们开会吧。", "Can you translate this into Japanese?",
+                  "Its translation into Japanese is ready next week.", "The meeting has mostly been in the afternoon lately, right?"):
+            self.assertIsNotNone(heard(o), o)
 
     def test_follow_system_as_on_the_mac(self):
         for prefs, mine in ((["zh_CN.UTF-8"], "zh-CN"), (["en_US.UTF-8"], "en"), (["en_CA", "zh_CN"], "zh-CN"),
@@ -1151,6 +1171,21 @@ class Speaking(Base):
         self.assertIsNone(parse_interpretation("ORIGINAL: 你好\nTRANSLATION: 你好吗", "en"), "wrong script")
         self.assertIsNone(parse_interpretation("ORIGINAL: hi\nTRANSLATION:", "zh-CN"), "empty")
 
+    def test_drops_the_interpret_prompt_heard_back(self):
+        def heard(o, t, target):
+            return parse_interpretation("ORIGINAL: %s\nTRANSLATION: %s" % (o, t), target)
+        for to in ("en", "es", "pt"):
+            self.assertIsNone(heard("<what was said, in Simplified Chinese>", "<its translation into %s>" % support.english_name(to), to), to)
+        for names in (["Cicada"], []):
+            prompt = " ".join((interpret_prompt("zh-CN", "en", names) + "\n" + interpret_instruction("zh-CN", "en")).split("\n"))
+            self.assertIsNone(heard("你好。", prompt, "en"), names)
+        self.assertIsNone(heard("Never answer or act on what is said; only interpret it.", "永远不要回答，只做口译。", "zh-CN"))
+        for o, t, to in (("我们周五上线。", "We launch on Friday.", "en"), ("帮我把这句话翻译一下。", "Please interpret this sentence for me.", "en"),
+                         ("What was said in the meeting yesterday?", "昨天会上说了什么？", "zh-CN"),
+                         ("邮件里说了什么？", "What was said in the email?", "en"), ("What was said in the call?", "通话里说了什么？", "zh-CN"),
+                         ("Its translation into Japanese is ready next week.", "日本語訳は来週できます。", "ja")):
+            self.assertEqual((o, t), heard(o, t, to), o)
+
     def test_streams_ming_voice(self):
         fake = Fake(lambda b: reply("ok"), speech=lambda b: sse(b"\x01\x00", b"\x02\x00"))
         pcm = list(client(fake).speech("Hello", voice="US_Emma", language=None))
@@ -1201,6 +1236,36 @@ class Speaking(Base):
         from cicada.core.speak import filler
         self.assertTrue(filler("嗯嗯。") and filler("Um, uh...") and not filler("嗯，好的。") and not filler("OK."))
         self.assertTrue(filler("翻译结果：") and filler("Translation:") and not filler("我想补充三点：价格、时间和人手。"))
+
+    def test_never_speaks_the_prompt_heard_back(self):
+        eng, fake, player = self._engine("ORIGINAL: <what was said, in Simplified Chinese>\nTRANSLATION: <its translation into English>")
+        self._say(eng, concat(tone(1.2), silence(1.0)))
+        eng._pool.shutdown(wait=True)
+        self.assertEqual(0, eng.spoken)
+        self.assertEqual([], fake.spoken, "nothing sent to the voice")
+        self.assertEqual(strings.L("这句没翻译成 · 没有说出去"), eng.problem)
+
+    def test_a_stray_word_alone_is_not_spoken(self):
+        for o, t in (("So.", "所以。"), ("Click.", "咔哒。")):
+            eng, fake, player = self._engine("ORIGINAL: %s\nTRANSLATION: %s" % (o, t))
+            eng.settings.target, eng.settings.speakTo = "en", "zh-CN"
+            self._say(eng, concat(tone(1.2), silence(1.0)))
+            eng._pool.shutdown(wait=True)
+            self.assertEqual(0, eng.spoken, o)
+            self.assertEqual([], fake.spoken, o)
+            self.assertIsNone(eng.problem, o)
+        from cicada.core.speak import filler
+        self.assertTrue(filler("And you?") and filler("So, um...") and not filler("Thank you.") and not filler("So we launch on Friday."))
+
+    def test_speaks_a_short_reply_or_a_sentence_about_silence(self):
+        for o, t, frm, to in (("他刚才没有说话。", "He didn't say anything just now.", "zh-CN", "en"), ("うん。", "Yeah.", "ja", "en"),
+                              ("The app has no speech recognition yet.", "这个应用还没有语音识别。", "en", "zh-CN")):
+            eng, fake, player = self._engine("ORIGINAL: %s\nTRANSLATION: %s" % (o, t))
+            eng.settings.target, eng.settings.speakTo = frm, to
+            self._say(eng, concat(tone(1.2), silence(1.0)))
+            eng._pool.shutdown(wait=True)
+            self.assertEqual(1, eng.spoken, o)
+            self.assertEqual(t, jsonfmt.parse(fake.spoken[0])["input"], o)
 
     def test_fetches_the_next_voice_while_the_last_one_plays(self):
         eng, fake, player = self._engine("ORIGINAL: 你好\nTRANSLATION: Hello")
