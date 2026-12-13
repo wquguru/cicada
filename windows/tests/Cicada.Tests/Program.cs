@@ -364,6 +364,16 @@ static class Tests
         Check(md.Split('\n').Count(x => x.Contains("同传")) == 1, "only my line");
     }
 
+    public static void ExportOriginalOnlyDropsTranslations()
+    {
+        var s = new Session { Title = "会议 1月1日 10:00", StartedAt = DateTimeOffset.Now, Lines =
+            [new TranscriptLine { Id = "h1-1", T = 1, Src = "Can we ship?", Dst = "能发布吗？", SrcLang = "en", DstLang = "zh-CN" }] };
+        Check(SessionStore.Markdown(s).Contains("能发布吗？"), "bilingual by default");
+        var md = SessionStore.Markdown(s, originalOnly: true);
+        Check(!md.Contains("能发布吗？"), "no translation line");
+        Check(md.Contains("Can we ship?"),"original kept");
+    }
+
     public static void KeepsTheMacsImportAndRoomFields()
     {
         const string mac = """

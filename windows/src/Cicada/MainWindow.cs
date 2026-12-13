@@ -580,7 +580,17 @@ sealed class MainWindow : Window
             copy.IsEnabled = hasNotes;
             tools.Children.Add(copy);
         }
-        tools.Children.Add(Spaced(Small(Ui.Button(L("导出…"), () => Export(s), Ui.Kind.Standard, height: 32)), 8));
+        Button? export = null;
+        export = Small(Ui.Button(L("导出…"), () =>
+        {
+            var menu = new ContextMenu { PlacementTarget = export, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, FontFamily = Palette.Font };
+            var md = new MenuItem { Header = L("导出 Markdown…") }; md.Click += (_, _) => Export(s); menu.Items.Add(md);
+            var only = new MenuItem { Header = L("只导出原文"), IsCheckable = true, IsChecked = app.Settings.ExportOriginalOnly };
+            only.Click += (_, _) => { app.Settings.ExportOriginalOnly = only.IsChecked; app.Settings.Save(); };
+            menu.Items.Add(only);
+            menu.IsOpen = true;
+        }, Ui.Kind.Standard, height: 32));
+        tools.Children.Add(Spaced(export, 8));
         var share = Small(Ui.Button(L("分享…"), () => app.ShareSheet(s), Ui.Kind.Standard, height: 32));
         share.IsEnabled = !live && (s.Lines.Count > 0 || hasNotes);
         tools.Children.Add(Spaced(share, 8));
@@ -1169,7 +1179,7 @@ sealed class MainWindow : Window
         {
             FileName = SafeName(SessionStore.DisplayTitle(s)) + ".md", Filter = "Markdown (*.md)|*.md", DefaultExt = ".md",
         };
-        if (dialog.ShowDialog(this) == true) File.WriteAllText(dialog.FileName, SessionStore.Markdown(s));
+        if (dialog.ShowDialog(this) == true) File.WriteAllText(dialog.FileName, SessionStore.Markdown(s, app.Settings.ExportOriginalOnly));
     }
 
     static string SafeName(string name) => string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '-' : c)).Trim();

@@ -773,6 +773,7 @@ struct MainWindowView: View {
     @State private var pinned = false
     @FocusState private var searchFocused: Bool
     @AppStorage("mainShowQuotes") private var showQuotes = false
+    @AppStorage(TranscriptExport.originalOnlyKey) private var exportOriginalOnly = false
     @State private var showOlder = false
     @State private var sharing: Session?
     @State private var editingLine: String?
@@ -1184,6 +1185,7 @@ struct MainWindowView: View {
             }
             Menu {
                 Button("复制全文") { model.export(s, kind: "copy") }
+                Toggle("只导出原文", isOn: $exportOriginalOnly)
                 Divider()
                 Button("导出 Markdown…") { model.export(s, kind: "md") }
                 Button("导出 Word…") { model.export(s, kind: "word") }

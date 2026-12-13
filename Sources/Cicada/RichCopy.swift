@@ -30,7 +30,7 @@ extension TranscriptExport {
         return out
     }
 
-    static func html(_ s: Session, picture: (Fishbone) -> Picture? = { _ in nil }) -> String {
+    static func html(_ s: Session, originalOnly: Bool = false, picture: (Fishbone) -> Picture? = { _ in nil }) -> String {
         var out = "<h1>\(esc(s.displayTitle))</h1>\n<p>\(esc(header(s)))</p>\n"
         let notes = notesHTML(s.notes, picture: picture)
         if !notes.isEmpty { out += notes + "<h2>\(esc(L("文字记录")))</h2>\n" }
@@ -38,7 +38,7 @@ extension TranscriptExport {
         for l in s.lines {
             let who = saysWho(s, numbers) ? " \(esc(speakerName(l, numbers, names)))" : ""
             var p = "<p><b>[\(clock(l.t))]\(who)</b><br>\(esc(l.shown))"
-            if let d = l.dst, d != l.shown { p += "<br><span style=\"color:#5A5F6B\">\(esc(d))</span>" }
+            if !originalOnly, let d = l.dst, d != l.shown { p += "<br><span style=\"color:#5A5F6B\">\(esc(d))</span>" }
             out += p + "</p>\n"
         }
         return out
@@ -92,8 +92,9 @@ enum RichCopy {
         put(markdown: TranscriptExport.notesMarkdown(n), html: TranscriptExport.notesHTML(n) { picture($0, caption: title) })
     }
 
-    static func session(_ s: Session) {
-        put(markdown: TranscriptExport.markdown(s), html: TranscriptExport.html(s) { picture($0, caption: s.displayTitle) })
+    static func session(_ s: Session, originalOnly: Bool = false) {
+        put(markdown: TranscriptExport.markdown(s, originalOnly: originalOnly),
+            html: TranscriptExport.html(s, originalOnly: originalOnly) { picture($0, caption: s.displayTitle) })
     }
 
     static func image(_ f: Fishbone, caption: String?) {

@@ -448,6 +448,8 @@ final class SessionStore: ObservableObject {
 // MARK: - Export
 
 enum TranscriptExport {
+    static let originalOnlyKey = "exportOriginalOnly"
+
     static func clock(_ t: Double) -> String {
         let s = Int(max(0, t))
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
@@ -494,7 +496,7 @@ enum TranscriptExport {
         return out
     }
 
-    static func markdown(_ s: Session) -> String {
+    static func markdown(_ s: Session, originalOnly: Bool = false) -> String {
         var out = "# \(s.displayTitle)\n\n\(header(s))\n\n"
         let notes = notesMarkdown(s.notes)
         if !notes.isEmpty { out += notes + "## \(L("文字记录"))\n\n" }
@@ -502,13 +504,13 @@ enum TranscriptExport {
         for l in s.lines {
             let who = saysWho(s, numbers) ? " \(speakerName(l, numbers, names))" : ""
             out += "**[\(clock(l.t))]\(who)**  \n\(l.shown)\n"
-            if let d = l.dst, d != l.shown { out += "> \(d)\n" }
+            if !originalOnly, let d = l.dst, d != l.shown { out += "> \(d)\n" }
             out += "\n"
         }
         return out
     }
 
-    static func srt(_ s: Session) -> String {
+    static func srt(_ s: Session, originalOnly: Bool = false) -> String {
         func ts(_ t: Double) -> String {
             let ms = Int((max(0, t) * 1000).rounded())
             return String(format: "%02d:%02d:%02d,%03d", ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60, ms % 1000)
@@ -519,14 +521,14 @@ enum TranscriptExport {
             let end = max(l.t + 1, min(next, l.t + 8))
             let tag = l.speaker == "me" ? "[\(L("同传"))] " : ""
             out += "\(i + 1)\n\(ts(l.t)) --> \(ts(end))\n\(tag)\(l.shown)\n"
-            if let d = l.dst, d != l.shown { out += "\(d)\n" }
+            if !originalOnly, let d = l.dst, d != l.shown { out += "\(d)\n" }
             out += "\n"
         }
         return out
     }
 
     #if os(macOS)
-    static func docx(_ s: Session) throws -> Data {
+    static func docx(_ s: Session, originalOnly: Bool = false) throws -> Data {
         let doc = NSMutableAttributedString()
         func add(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .black, after: CGFloat = 4) {
             let p = NSMutableParagraphStyle()
@@ -566,7 +568,7 @@ enum TranscriptExport {
         for l in s.lines {
             add("[\(clock(l.t))]" + (saysWho(s, numbers) ? " \(speakerName(l, numbers, names))" : ""), size: 9, weight: .semibold, color: .darkGray, after: 2)
             add(l.shown, size: 11, after: 2)
-            if let d = l.dst, d != l.shown { add(d, size: 11, color: NSColor(calibratedWhite: 0.3, alpha: 1), after: 10) }
+            if !originalOnly, let d = l.dst, d != l.shown { add(d, size: 11, color: NSColor(calibratedWhite: 0.3, alpha: 1), after: 10) }
         }
         return try doc.data(from: NSRange(location: 0, length: doc.length),
                             documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML])

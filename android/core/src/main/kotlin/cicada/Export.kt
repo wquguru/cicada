@@ -108,7 +108,7 @@ object TranscriptExport {
         return b.toString()
     }
 
-    fun markdown(s: Session): String {
+    fun markdown(s: Session, originalOnly: Boolean = false): String {
         val b = StringBuilder("# ${SessionStore.displayTitle(s)}\n\n${header(s)}\n\n")
         val notes = notesMarkdown(s.notes)
         if (notes.isNotEmpty()) b.append(notes).append("## ${Strings.L("文字记录")}\n\n")
@@ -116,13 +116,13 @@ object TranscriptExport {
         for (l in s.lines) {
             val who = if (SpeakerLabels.saysWho(s, numbers)) " ${SpeakerLabels.speakerName(l, numbers, names)}" else ""
             b.append("**[${Languages.clock(l.t)}]$who**  \n${l.shown}\n")
-            l.dst?.takeIf { it != l.shown && it.isNotEmpty() }?.let { b.append("> $it\n") }
+            if (!originalOnly) l.dst?.takeIf { it != l.shown && it.isNotEmpty() }?.let { b.append("> $it\n") }
             b.append("\n")
         }
         return b.toString()
     }
 
-    fun srt(s: Session): String {
+    fun srt(s: Session, originalOnly: Boolean = false): String {
         fun ts(t: Double): String {
             val ms = Math.round(maxOf(0.0, t) * 1000)
             return "%02d:%02d:%02d,%03d".format(ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60, ms % 1000)
@@ -133,13 +133,13 @@ object TranscriptExport {
             val end = maxOf(l.t + 1, minOf(next, l.t + 8))
             val tag = if (l.speaker == "me") "[${Strings.L("同传")}] " else ""
             b.append("${i + 1}\n${ts(l.t)} --> ${ts(end)}\n$tag${l.shown}\n")
-            l.dst?.takeIf { it != l.shown && it.isNotEmpty() }?.let { b.append("$it\n") }
+            if (!originalOnly) l.dst?.takeIf { it != l.shown && it.isNotEmpty() }?.let { b.append("$it\n") }
             b.append("\n")
         }
         return b.toString()
     }
 
-    fun docx(s: Session): ByteArray {
+    fun docx(s: Session, originalOnly: Boolean = false): ByteArray {
         val body = StringBuilder()
         fun add(text: String, size: Double, bold: Boolean = false, color: String = "000000", after: Double = 4.0) {
             val esc = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -171,7 +171,7 @@ object TranscriptExport {
         for (l in s.lines) {
             add("[${Languages.clock(l.t)}]" + if (SpeakerLabels.saysWho(s, numbers)) " ${SpeakerLabels.speakerName(l, numbers, names)}" else "", 9.0, bold = true, color = "555555", after = 2.0)
             add(l.shown, 11.0, after = 2.0)
-            l.dst?.takeIf { it != l.shown && it.isNotEmpty() }?.let { add(it, 11.0, color = "4D4D4D", after = 10.0) }
+            if (!originalOnly) l.dst?.takeIf { it != l.shown && it.isNotEmpty() }?.let { add(it, 11.0, color = "4D4D4D", after = 10.0) }
         }
         val doc = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
             "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>$body" +

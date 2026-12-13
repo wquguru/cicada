@@ -13,15 +13,15 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         }
     }
 
-    @MainActor func file(_ s: Session) throws -> URL {
+    @MainActor func file(_ s: Session, originalOnly: Bool = false) throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let name = s.displayTitle.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         let url = dir.appendingPathComponent(name.isEmpty ? "Cicada" : name).appendingPathExtension(ext)
         switch self {
-        case .markdown: try Data(TranscriptExport.markdown(s).utf8).write(to: url)
-        case .srt: try Data(TranscriptExport.srt(s).utf8).write(to: url)
-        case .word: try Docx.document(s).write(to: url)
+        case .markdown: try Data(TranscriptExport.markdown(s, originalOnly: originalOnly).utf8).write(to: url)
+        case .srt: try Data(TranscriptExport.srt(s, originalOnly: originalOnly).utf8).write(to: url)
+        case .word: try Docx.document(s, originalOnly: originalOnly).write(to: url)
         }
         return url
     }
@@ -36,7 +36,7 @@ enum Docx {
         var after = 4
     }
 
-    @MainActor static func document(_ s: Session) -> Data {
+    @MainActor static func document(_ s: Session, originalOnly: Bool = false) -> Data {
         var p: [Para] = []
         func add(_ text: String, _ size: Int, bold: Bool = false, grey: Bool = false, after: Int = 4) {
             p.append(Para(text: text, size: size, bold: bold, grey: grey, after: after))
@@ -71,7 +71,7 @@ enum Docx {
             let who = TranscriptExport.saysWho(s, numbers) ? " \(TranscriptExport.speakerName(l, numbers, names))" : ""
             add("[\(TranscriptExport.clock(l.t))]" + who, 9, bold: true, grey: true, after: 2)
             add(l.shown, 11, after: 2)
-            if let d = l.dst, d != l.shown { add(d, 11, grey: true, after: 10) }
+            if !originalOnly, let d = l.dst, d != l.shown { add(d, 11, grey: true, after: 10) }
         }
         return zip([
             ("[Content_Types].xml", contentTypes),
@@ -142,6 +142,7 @@ struct ExportSheet: View {
     let session: Session
     @Environment(\.dismiss) private var dismiss
     @AppStorage("iosExportFormat") private var format = ExportFormat.markdown.rawValue
+    @AppStorage(TranscriptExport.originalOnlyKey) private var originalOnly = false
     @State private var file: URL?
 
     var body: some View {
@@ -168,6 +169,12 @@ struct ExportSheet: View {
                         .accessibilityAddTraits(format == f.rawValue ? .isSelected : [])
                 }
             }
+            Card {
+                Toggle("只导出原文", isOn: $originalOnly)
+                    .tint(Ink.ink)
+                    .padding(.horizontal, 16).frame(minHeight: 52)
+            }
+            .padding(.top, 12)
             Spacer(minLength: 20)
             Group {
                 if let file {
@@ -180,7 +187,7 @@ struct ExportSheet: View {
         }
         .padding(.horizontal, 16)
         .background(Ink.ground)
-        .task(id: format) { make() }
+        .task(id: "\(format)-\(originalOnly)") { make() }
         .presentationDetents([.large])
         .presentationCornerRadius(34)
     }
@@ -214,7 +221,7 @@ struct ExportSheet: View {
     private func make() {
         let f = ExportFormat(rawValue: format) ?? .markdown
         do {
-            file = try f.file(session)
+            file = try f.file(session, originalOnly: originalOnly)
             debugLog("export: \(f.rawValue) \(file?.lastPathComponent ?? "") \((try? file?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) bytes")
         } catch {
             file = nil
