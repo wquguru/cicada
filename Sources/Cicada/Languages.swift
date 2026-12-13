@@ -9,6 +9,7 @@ struct Lang: Equatable {
 }
 
 let sourceLanguages: [Lang] = [
+    .init(name: "العربية", locale: "ar-SA", code: "ar"),
     .init(name: "English", locale: "en-US", code: "en"),
     .init(name: "日本語", locale: "ja-JP", code: "ja"),
     .init(name: "中文", locale: "zh-CN", code: "zh-CN"),
@@ -22,6 +23,7 @@ let sourceLanguages: [Lang] = [
 let targetLanguages: [Lang] = [
     .init(name: "简体中文", locale: "zh-Hans", code: "zh-CN"),
     .init(name: "繁體中文", locale: "zh-Hant", code: "zh-TW"),
+    .init(name: "العربية", locale: "ar", code: "ar"),
     .init(name: "English", locale: "en", code: "en"),
     .init(name: "日本語", locale: "ja", code: "ja"),
     .init(name: "한국어", locale: "ko", code: "ko"),
