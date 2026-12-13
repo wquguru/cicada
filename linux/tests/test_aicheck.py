@@ -90,6 +90,12 @@ class Rules(unittest.TestCase):
         self.assertEqual(("zenmux", True), aicheck.owner("sk-mgmt-abc"))
         self.assertIsNone(aicheck.owner("sk-abc"))
 
+    def test_the_paste_button_takes_a_key_with_no_space_inside(self):
+        p = aicheck.pasted_key
+        self.assertEqual("sk-abc123", p(" sk-abc123\n"))
+        for text in ("sk-abc\n123", "sk-abc 123", "sk-abc\t123", "sk-abc\u3000123", "hello", "", None):
+            self.assertIsNone(p(text), repr(text))
+
     def test_balance_is_the_smaller(self):
         b = aicheck.balance
         self.assertEqual(1.5, b({"data": {"limit_remaining": 1.5}}, {"data": {"total_credits": 10, "total_usage": 2}}))
@@ -239,6 +245,15 @@ class Checks(Base):
         ling.check()
         self.assertIsNone(ling.check_result.failure)
 
+    def test_a_hear_reply_without_a_message_is_deaf(self):
+        ok = service()
+        for said in ('{"choices": []}', '{"error": "Unexpected endpoint or method. (POST /chat/completions)"}'):
+            fake = Fake(lambda u, b, said=said: Response(200, said) if "input_audio" in b else ok.respond(u, b))
+            ling, _ = self.client(fake)
+            self.assertEqual(OK, ling.check(), said)
+            self.assertEqual(("hear", "deaf", None), ling.check_result.failure, said)
+            self.assertEqual("qwen/qwen3.8-omni-flash 听不了声音。", ling.message())
+
     def test_an_invalid_key_stops_there(self):
         ling, _ = self.client(service(text=401))
         self.assertEqual(INVALID, ling.check())
@@ -249,6 +264,21 @@ class Checks(Base):
         ling, _ = self.client(service(text=402))
         ling.check()
         self.assertEqual(("key", "noCredit", 402), ling.check_result.failure)
+
+    def test_no_credit_inside_a_200(self):
+        ling, _ = self.client(Fake(lambda u, b: Response(200, jsonfmt.write({"error": {"code": 402, "message": "Insufficient credits"}}))),
+                              "openrouter", key="sk-or-v1-x")
+        ling.check()
+        self.assertEqual(("key", "noCredit", 402), ling.check_result.failure)
+
+    def test_a_late_400_inside_a_200_blames_no_model(self):
+        late = {"error": {"code": 400, "message": "Output token limit reached", "metadata": {"error_type": "max_tokens_exceeded"}}}
+        ling, _ = self.client(Fake(lambda u, b: Response(200, jsonfmt.write(late))), "openrouter", key="sk-or-v1-x")
+        for audio in (silence_wav(), None):
+            with self.assertRaises(LingError) as e:
+                ling.chat("c", "i", TRANSLATE, audio=audio)
+            self.assertEqual(LingError.PARSE, e.exception.kind)
+        self.assertIsNone(ling.check_result.failure)
 
     def test_a_management_key_sends_nothing(self):
         fake = service()
@@ -273,6 +303,17 @@ class Checks(Base):
         self.assertEqual(["fail", "skipped", "skipped", "skipped"], kinds(r))
         self.assertEqual(("none",), r.proxy)
         self.assertEqual("这台电脑访问不到 zenmux.ai。", ling.message())
+
+    def test_a_web_page_instead_of_json_is_unreachable(self):
+        page = Fake(lambda u, b: Response(200, "<!doctype html><title>app</title>"))
+        ling, _ = self.client(page)
+        self.assertEqual(UNREACHABLE, ling.check())
+        self.assertEqual(["fail", "skipped", "skipped", "skipped"], kinds(ling.check_result))
+        self.assertEqual("这台电脑访问不到 zenmux.ai。", ling.message())
+        ling, _ = self.client(page, "custom", key=None, aiCustomBase="http://192.168.1.20:3000",
+                              aiModels={"custom": "m"}, aiHearModels={"custom": "h"})
+        self.assertEqual(UNREACHABLE, ling.check())
+        self.assertEqual(("reach", "unreachable", None), ling.check_result.failure)
 
     def test_custom_without_json(self):
         ling, _ = self.client(service(json_ok=False, models=None), "custom", key="sk-x",
