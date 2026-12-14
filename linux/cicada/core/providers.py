@@ -187,15 +187,18 @@ class AIConfig:
             return (CloudVoice(self.custom_voice, ""),) if self.custom_voice else ()
         return self.provider.voices
 
-    def shape(self, body: dict, max_tokens: int, template_kwargs: bool = True) -> None:
+    def shape(self, body: dict, max_tokens: int, omit: frozenset = frozenset()) -> None:
         body["max_tokens"] = max_tokens
         body["temperature"] = 0.2
         if self.is_ling:
             body["thinking"] = {"type": "disabled"}
         elif self.provider.id in ("openrouter", "zenmux"):
             body["reasoning"] = {"enabled": False}
-        elif self.provider.id == "custom" and template_kwargs:
-            body["chat_template_kwargs"] = {"enable_thinking": False}
+        elif self.provider.id == "custom":
+            if "chat_template_kwargs" not in omit:
+                body["chat_template_kwargs"] = {"enable_thinking": False}
+            if "reasoning_effort" not in omit:
+                body["reasoning_effort"] = "none"
 
     def audio_part(self, wav: bytes, model: str) -> dict:
         b64 = base64.b64encode(wav).decode()

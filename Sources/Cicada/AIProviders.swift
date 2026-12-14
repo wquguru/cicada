@@ -142,7 +142,7 @@ struct AIConfig: Equatable {
         return provider.voices
     }
 
-    func shape(_ body: inout [String: Any], maxTokens: Int, templateKwargs: Bool = true) {
+    func shape(_ body: inout [String: Any], maxTokens: Int, omit: Set<String> = []) {
         switch provider.id {
         case .ling:
             body["max_tokens"] = maxTokens
@@ -158,7 +158,8 @@ struct AIConfig: Equatable {
         case .custom:
             body["max_tokens"] = maxTokens
             body["temperature"] = 0.2
-            if templateKwargs { body["chat_template_kwargs"] = ["enable_thinking": false] }
+            if !omit.contains("chat_template_kwargs") { body["chat_template_kwargs"] = ["enable_thinking": false] }
+            if !omit.contains("reasoning_effort") { body["reasoning_effort"] = "none" }
         }
     }
 

@@ -69,15 +69,56 @@ final class LingStub: URLProtocol, @unchecked Sendable {
         return ling
     }
 
-    @Test func aServerThatRefusesTemplateKwargsIsAskedWithoutThem() async throws {
+    @Test func aServerThatRefusesBothThinkingFieldsIsAskedWithoutThem() async throws {
         LingStub.reset(200, "")
-        LingStub.respond = { body in body["chat_template_kwargs"] != nil ? (400, "{}") : (200, LingStub.chatReply("好")) }
+        LingStub.respond = { body in
+            body["chat_template_kwargs"] != nil || body["reasoning_effort"] != nil ? (400, "{}") : (200, LingStub.chatReply("好"))
+        }
         let ling = customClient()
         #expect(try await ling.chat(content: "x", instruction: "Translate.", priority: .translate) == "好")
         _ = try await ling.chat(content: "y", instruction: "Translate.", priority: .translate)
         let bodies = LingStub.seen.map(\.body)
-        #expect(bodies.count == 3 && bodies[0]["chat_template_kwargs"] != nil && bodies[1]["chat_template_kwargs"] == nil)
-        #expect(bodies[2]["chat_template_kwargs"] == nil)
+        #expect(bodies.count == 5)
+        #expect(bodies[0]["chat_template_kwargs"] != nil && bodies[0]["reasoning_effort"] != nil)
+        #expect(bodies[1]["chat_template_kwargs"] != nil && bodies[1]["reasoning_effort"] == nil)
+        #expect(bodies[2]["chat_template_kwargs"] == nil && bodies[2]["reasoning_effort"] != nil)
+        #expect(bodies[3]["chat_template_kwargs"] == nil && bodies[3]["reasoning_effort"] == nil)
+        #expect(bodies[4]["chat_template_kwargs"] == nil && bodies[4]["reasoning_effort"] == nil)
+    }
+
+    @Test func aServerThatRefusesOnlyReasoningEffortKeepsTheTemplateKwargs() async throws {
+        LingStub.reset(200, "")
+        LingStub.respond = { body in body["reasoning_effort"] != nil ? (400, "{}") : (200, LingStub.chatReply("好")) }
+        let ling = customClient()
+        #expect(try await ling.chat(content: "x", instruction: "Translate.", priority: .translate) == "好")
+        _ = try await ling.chat(content: "y", instruction: "Translate.", priority: .translate)
+        var bodies = LingStub.seen.map(\.body)
+        #expect(bodies.count == 3)
+        #expect(bodies[0]["chat_template_kwargs"] != nil && bodies[0]["reasoning_effort"] != nil)
+        #expect(bodies[1]["chat_template_kwargs"] != nil && bodies[1]["reasoning_effort"] == nil)
+        #expect(bodies[2]["chat_template_kwargs"] != nil && bodies[2]["reasoning_effort"] == nil)
+        LingStub.respond = { _ in (200, LingStub.chatReply("好")) }
+        _ = try await ling.chat(content: "z", instruction: "Translate.", priority: .translate, model: "other")
+        bodies = LingStub.seen.map(\.body)
+        #expect(bodies.count == 4 && bodies[3]["model"] as? String == "other")
+        #expect(bodies[3]["chat_template_kwargs"] != nil && bodies[3]["reasoning_effort"] as? String == "none")
+    }
+
+    @Test func aServerThatRefusesEverythingThrowsAfterEveryStep() async throws {
+        LingStub.reset(400, "{}")
+        let ling = customClient()
+        await #expect(throws: (any Error).self) {
+            _ = try await ling.chat(content: "x", instruction: "Translate.", priority: .translate)
+        }
+        #expect(LingStub.seen.count == 4)
+    }
+
+    @Test func aServerThatAcceptsBothThinkingFieldsIsAskedOnce() async throws {
+        LingStub.reset(200, LingStub.chatReply("好"))
+        let ling = customClient()
+        #expect(try await ling.chat(content: "x", instruction: "Translate.", priority: .translate) == "好")
+        #expect(LingStub.seen.count == 1)
+        #expect(LingStub.seen[0].body["chat_template_kwargs"] != nil && LingStub.seen[0].body["reasoning_effort"] != nil)
     }
 
     @Test func aRefusalForSomethingElseKeepsThinkingOff() async throws {

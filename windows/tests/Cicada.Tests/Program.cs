@@ -2023,9 +2023,13 @@ static class Tests
         var body = new JsonObject();
         c.Shape(body, 50);
         Equal("{\"enable_thinking\":false}", body["chat_template_kwargs"]?.ToJsonString(), "Qwen3 on vLLM / SGLang / llama.cpp");
+        Equal("none", body["reasoning_effort"]?.GetValue<string>(), "Ollama");
         var plain = new JsonObject();
-        c.Shape(plain, 50, templateKwargs: false);
-        Check(plain["chat_template_kwargs"] is null, "left out for a server that refused it");
+        c.Shape(plain, 50, new HashSet<string> { "chat_template_kwargs", "reasoning_effort" });
+        Check(plain["chat_template_kwargs"] is null && plain["reasoning_effort"] is null, "left out for a server that refused it");
+        var noEffort = new JsonObject();
+        c.Shape(noEffort, 50, new HashSet<string> { "reasoning_effort" });
+        Check(noEffort["chat_template_kwargs"] is not null && noEffort["reasoning_effort"] is null, "only the refused field is left out");
         var zen = new JsonObject();
         new AppSettings { AiProvider = "zenmux" }.AIConfig().Shape(zen, 50);
         Check(zen["chat_template_kwargs"] is null, "only a custom service");
@@ -2051,7 +2055,7 @@ static class Tests
         try
         {
             var fake = new Service((url, body) =>
-                body.Contains("chat_template_kwargs") ? Status(400)
+                body.Contains("chat_template_kwargs") || body.Contains("reasoning_effort") ? Status(400)
                 : url.EndsWith("/models") ? Status(404)
                 : body.Contains("input_audio") ? Reply("NONE")
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"choices\":[{\"message\":{\"content\":null,\"reasoning_content\":\"我们将在周五发布。\"},\"finish_reason\":\"stop\"}]}") });
@@ -2063,11 +2067,13 @@ static class Tests
             await ling.Check();
             var first = fake.Sent[0];
             Check(first.url == "http://192.168.1.20:8000/v1/chat/completions" && first.body.Contains("chat_template_kwargs") && first.body.Contains("design review"), "a real sentence, thinking off");
-            Check(!fake.Sent[1].body.Contains("chat_template_kwargs") && fake.Sent[1].body.Contains("design review"), "asked again without it");
+            Check(fake.Sent[1].body.Contains("chat_template_kwargs") && !fake.Sent[1].body.Contains("reasoning_effort"), "asked again without reasoning_effort");
+            Check(!fake.Sent[2].body.Contains("chat_template_kwargs") && fake.Sent[2].body.Contains("reasoning_effort"), "then without chat_template_kwargs");
+            Check(!fake.Sent[3].body.Contains("chat_template_kwargs") && !fake.Sent[3].body.Contains("reasoning_effort") && fake.Sent[3].body.Contains("design review"), "then without both");
             const string text = "http://192.168.1.20:8000/v1/chat/completions", hear = "http://192.168.1.21:8001/v1/chat/completions";
-            Check(fake.Sent.Skip(2).Where(x => x.url == text).All(x => !x.body.Contains("chat_template_kwargs")), "and not sent it again");
+            Check(fake.Sent.Skip(4).Where(x => x.url == text).All(x => !x.body.Contains("chat_template_kwargs") && !x.body.Contains("reasoning_effort")), "and not sent it again");
             var heard = fake.Sent.Where(x => x.url == hear).ToList();
-            Check(heard.Count == 2 && heard[0].body.Contains("input_audio") && heard[0].body.Contains("chat_template_kwargs") && !heard[1].body.Contains("chat_template_kwargs"),
+            Check(heard.Count == 4 && heard[0].body.Contains("input_audio") && heard[0].body.Contains("chat_template_kwargs") && !heard[3].body.Contains("chat_template_kwargs") && !heard[3].body.Contains("reasoning_effort"),
                 "the hear model at its own address, which refused it on its own");
             Check(ling.Health.Translate is { Thinks: true } && ling.Health.Slow, ling.Health.Summary);
             Check(ling.Health.SlowLine()!.Contains("先思考"), "says why");
@@ -2079,6 +2085,78 @@ static class Tests
             fake.Sent.Clear();
             try { await ling.Chat("x", "Translate.", Priority.Translate); } catch (LingException) { }
             Check(fake.Sent[0].body.Contains("chat_template_kwargs"), "settings changed: tried again");
+        }
+        finally { LingClient.Spacing = old; }
+    }
+
+    public static async Task AServerRefusingOnlyReasoningEffortKeepsTheTemplateKwargs()
+    {
+        var old = LingClient.Spacing; LingClient.Spacing = 0;
+        try
+        {
+            var fake = new Service((url, body) => body.Contains("reasoning_effort") ? Status(400) : Reply("好"));
+            var (ling, _) = Using(fake, "custom", key: null, new AppSettings { AiCustomBase = "http://192.168.1.20:8000/v1", AiModels = { ["custom"] = "a" } });
+            Equal("好", await ling.Chat("x", "Translate.", Priority.Translate), "answered on the retry");
+            Equal(2, fake.Sent.Count, "one refusal, one retry");
+            Check(fake.Sent[1].body.Contains("chat_template_kwargs") && !fake.Sent[1].body.Contains("reasoning_effort"), "the retry keeps chat_template_kwargs");
+            fake.Sent.Clear();
+            await ling.Chat("y", "Translate.", Priority.Translate);
+            Equal(1, fake.Sent.Count, "remembered, no more probing");
+            Check(fake.Sent[0].body.Contains("chat_template_kwargs") && !fake.Sent[0].body.Contains("reasoning_effort"), "and sent without reasoning_effort");
+            fake.Sent.Clear();
+            await ling.Chat("z", "Translate.", Priority.Translate, model: "b");
+            Equal(2, fake.Sent.Count, "another model on the same server is probed on its own");
+            Check(fake.Sent[0].body.Contains("reasoning_effort") && fake.Sent[0].body.Contains("chat_template_kwargs"), "it starts with both");
+        }
+        finally { LingClient.Spacing = old; }
+    }
+
+    public static async Task AServerAcceptingBothFieldsIsAskedOnce()
+    {
+        var old = LingClient.Spacing; LingClient.Spacing = 0;
+        try
+        {
+            var fake = new Service((url, body) => Reply("好"));
+            var (ling, _) = Using(fake, "custom", key: null, new AppSettings { AiCustomBase = "http://192.168.1.20:8000/v1", AiModels = { ["custom"] = "a" } });
+            await ling.Chat("x", "Translate.", Priority.Translate);
+            Equal(1, fake.Sent.Count, "one request");
+            Check(fake.Sent[0].body.Contains("reasoning_effort") && fake.Sent[0].body.Contains("chat_template_kwargs"), "with both");
+        }
+        finally { LingClient.Spacing = old; }
+    }
+
+    public static async Task AServerRefusingEitherFieldIsAskedFourTimes()
+    {
+        var old = LingClient.Spacing; LingClient.Spacing = 0;
+        try
+        {
+            var fake = new Service((url, body) => body.Contains("reasoning_effort") || body.Contains("chat_template_kwargs") ? Status(400) : Reply("好"));
+            var (ling, _) = Using(fake, "custom", key: null, new AppSettings { AiCustomBase = "http://192.168.1.20:8000/v1", AiModels = { ["custom"] = "a" } });
+            Equal("好", await ling.Chat("x", "Translate.", Priority.Translate), "answered without either");
+            Equal(4, fake.Sent.Count, "both, no effort, no kwargs, neither");
+            fake.Sent.Clear();
+            await ling.Chat("y", "Translate.", Priority.Translate);
+            Equal(1, fake.Sent.Count, "remembered");
+            Check(!fake.Sent[0].body.Contains("reasoning_effort") && !fake.Sent[0].body.Contains("chat_template_kwargs"), "neither is sent again");
+        }
+        finally { LingClient.Spacing = old; }
+    }
+
+    public static async Task WhenEveryStepFailsTheLastErrorSurfaces()
+    {
+        var old = LingClient.Spacing; LingClient.Spacing = 0;
+        try
+        {
+            var fake = new Service((url, body) =>
+                body.Contains("reasoning_effort") || body.Contains("chat_template_kwargs") ? Status(400)
+                : Status(422));
+            var (ling, _) = Using(fake, "custom", key: null, new AppSettings { AiCustomBase = "http://192.168.1.20:8000/v1", AiModels = { ["custom"] = "a" } });
+            try { await ling.Chat("x", "Translate.", Priority.Translate); Check(false, "should have thrown"); }
+            catch (LingException e) { Equal(422, e.Status, "the last step's error"); }
+            Equal(4, fake.Sent.Count, "every step tried");
+            fake.Sent.Clear();
+            try { await ling.Chat("y", "Translate.", Priority.Translate); } catch (LingException) { }
+            Check(fake.Sent[0].body.Contains("reasoning_effort") && fake.Sent[0].body.Contains("chat_template_kwargs"), "nothing remembered after a failure");
         }
         finally { LingClient.Spacing = old; }
     }

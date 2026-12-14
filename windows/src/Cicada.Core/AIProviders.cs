@@ -115,13 +115,17 @@ public sealed record AIConfig(AIProvider Provider, string? Base, string TextMode
 
     public bool HearElsewhere => HearBase != Base;
 
-    public void Shape(JsonObject body, int maxTokens, bool templateKwargs = true)
+    public void Shape(JsonObject body, int maxTokens, IReadOnlySet<string>? omit = null)
     {
         body["max_tokens"] = maxTokens;
         body["temperature"] = 0.2;
         if (IsLing) body["thinking"] = new JsonObject { ["type"] = "disabled" };
         else if (Provider.Id is "openrouter" or "zenmux") body["reasoning"] = new JsonObject { ["enabled"] = false };
-        else if (Provider.Id == "custom" && templateKwargs) body["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
+        else if (Provider.Id == "custom")
+        {
+            if (omit?.Contains("chat_template_kwargs") != true) body["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
+            if (omit?.Contains("reasoning_effort") != true) body["reasoning_effort"] = "none";
+        }
     }
 
     public static bool Thought(JsonNode? root)

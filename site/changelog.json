@@ -1,5 +1,25 @@
 [
   {
+    "version": "1.11.1",
+    "date": null,
+    "title": "本地模型翻译不再卡在 6 秒",
+    "summary": "“其他（兼容 OpenAI）”接 Ollama 时也能关掉思考，翻译字幕按时出来。",
+    "image": null,
+    "items": [
+      {
+        "kind": "fixed",
+        "platforms": [
+          "mac",
+          "windows",
+          "linux",
+          "android"
+        ],
+        "title": "“其他（兼容 OpenAI）”接 Ollama 时也能关掉思考，翻译不再卡在 6 秒超时。",
+        "text": "知了会同时发送 reasoning_effort: none 和 chat_template_kwargs。旧版 vLLM、SGLang 不接受其中某一项时，只去掉那一项再问一次，并按服务和模型分别记住。"
+      }
+    ]
+  },
+  {
     "version": "1.11.0",
     "date": "2026-11-29",
     "title": "iPhone 版公开测试，Mac 版通过公证",

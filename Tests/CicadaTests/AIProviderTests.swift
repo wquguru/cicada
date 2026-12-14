@@ -20,9 +20,17 @@ struct AIProviderTests {
         let custom = shaped(.custom)
         #expect(custom["max_tokens"] as? Int == 50 && custom["thinking"] == nil && custom["reasoning"] == nil)
         #expect((custom["chat_template_kwargs"] as? [String: Bool])?["enable_thinking"] == false)
+        #expect(custom["reasoning_effort"] as? String == "none")
         var plain: [String: Any] = [:]
-        AIConfig(provider: .custom, base: nil, textModel: "m").shape(&plain, maxTokens: 50, templateKwargs: false)
-        #expect(plain["chat_template_kwargs"] == nil)
+        let config = AIConfig(provider: .custom, base: nil, textModel: "m")
+        config.shape(&plain, maxTokens: 50, omit: ["chat_template_kwargs", "reasoning_effort"])
+        #expect(plain["chat_template_kwargs"] == nil && plain["reasoning_effort"] == nil)
+        var effortOnly: [String: Any] = [:]
+        config.shape(&effortOnly, maxTokens: 50, omit: ["reasoning_effort"])
+        #expect(effortOnly["chat_template_kwargs"] != nil && effortOnly["reasoning_effort"] == nil)
+        var kwargsOnly: [String: Any] = [:]
+        config.shape(&kwargsOnly, maxTokens: 50, omit: ["chat_template_kwargs"])
+        #expect(kwargsOnly["chat_template_kwargs"] == nil && kwargsOnly["reasoning_effort"] as? String == "none")
     }
 
     @Test func aThinkingModelIsSeenFromItsReply() {

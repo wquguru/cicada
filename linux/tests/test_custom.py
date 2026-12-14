@@ -60,10 +60,16 @@ class Shape(unittest.TestCase):
         body = {}
         c.shape(body, 50)
         self.assertEqual({"enable_thinking": False}, body["chat_template_kwargs"])
+        self.assertEqual("none", body["reasoning_effort"])
         self.assertNotIn("thinking", body)
         plain = {}
-        c.shape(plain, 50, template_kwargs=False)
+        c.shape(plain, 50, omit=frozenset(["chat_template_kwargs", "reasoning_effort"]))
         self.assertNotIn("chat_template_kwargs", plain)
+        self.assertNotIn("reasoning_effort", plain)
+        half = {}
+        c.shape(half, 50, omit=frozenset(["reasoning_effort"]))
+        self.assertIn("chat_template_kwargs", half)
+        self.assertNotIn("reasoning_effort", half)
         for p in (providers.LING, providers.ZENMUX, providers.OPENROUTER):
             other = {}
             providers.AIConfig(p, p.base, "m", "h").shape(other, 50)
@@ -133,16 +139,74 @@ class TemplateKwargs(Base):
         fake = Fake(respond)
         ling, s = self.client(fake, "custom", key=None, **custom())
         self.assertEqual("周五发布。", ling.chat("x", "Translate.", TRANSLATE))
-        self.assertEqual(2, len(fake.sent))
-        self.assertIn("chat_template_kwargs", fake.sent[0][1])
-        self.assertNotIn("chat_template_kwargs", fake.sent[1][1])
-        ling.chat("x", "Translate.", TRANSLATE)
         self.assertEqual(3, len(fake.sent))
+        self.assertIn("chat_template_kwargs", fake.sent[0][1])
+        self.assertIn("chat_template_kwargs", fake.sent[1][1])
+        self.assertNotIn("reasoning_effort", fake.sent[1][1])
         self.assertNotIn("chat_template_kwargs", fake.sent[2][1])
+        self.assertIn("reasoning_effort", fake.sent[2][1])
+        ling.chat("x", "Translate.", TRANSLATE)
+        self.assertEqual(4, len(fake.sent))
+        self.assertNotIn("chat_template_kwargs", fake.sent[3][1])
+        self.assertIn("reasoning_effort", fake.sent[3][1])
         ling.key_changed()
         ling.chat("x", "Translate.", TRANSLATE)
-        self.assertIn("chat_template_kwargs", fake.sent[3][1])
+        self.assertIn("chat_template_kwargs", fake.sent[4][1])
         self.assertIsNone(ling.check_result.failure)
+
+    def test_a_server_that_accepts_both_is_asked_once(self):
+        fake = Fake(lambda u, b: answer())
+        ling, _ = self.client(fake, "custom", key=None, **custom())
+        ling.chat("x", "Translate.", TRANSLATE)
+        self.assertEqual(1, len(fake.sent))
+        self.assertIn("chat_template_kwargs", fake.sent[0][1])
+        self.assertIn("reasoning_effort", fake.sent[0][1])
+
+    def test_only_reasoning_effort_refused_keeps_the_template_per_model(self):
+        fake = Fake(lambda u, b: Response(400, "{}") if "reasoning_effort" in b else answer())
+        ling, _ = self.client(fake, "custom", key=None, **custom())
+        self.assertEqual("周五发布。", ling.chat("x", "Translate.", TRANSLATE))
+        self.assertEqual(2, len(fake.sent))
+        self.assertIn("chat_template_kwargs", fake.sent[1][1])
+        self.assertNotIn("reasoning_effort", fake.sent[1][1])
+        ling.chat("x", "Translate.", TRANSLATE)
+        self.assertEqual(3, len(fake.sent))
+        self.assertIn("chat_template_kwargs", fake.sent[2][1])
+        self.assertNotIn("reasoning_effort", fake.sent[2][1])
+        ling.chat("x", "Translate.", TRANSLATE, model="other")
+        self.assertEqual(5, len(fake.sent))
+        self.assertIn("reasoning_effort", fake.sent[3][1])
+        self.assertIn("chat_template_kwargs", fake.sent[4][1])
+        self.assertNotIn("reasoning_effort", fake.sent[4][1])
+
+    def test_refusing_either_field_ends_with_both_dropped(self):
+        fake = Fake(lambda u, b: Response(422, "{}") if "reasoning_effort" in b or "chat_template_kwargs" in b else answer())
+        ling, _ = self.client(fake, "custom", key=None, **custom())
+        self.assertEqual("周五发布。", ling.chat("x", "Translate.", TRANSLATE))
+        self.assertEqual(4, len(fake.sent))
+        self.assertIn("chat_template_kwargs", fake.sent[1][1])
+        self.assertNotIn("reasoning_effort", fake.sent[1][1])
+        self.assertIn("reasoning_effort", fake.sent[2][1])
+        self.assertNotIn("chat_template_kwargs", fake.sent[2][1])
+        last = fake.sent[3][1]
+        self.assertNotIn("reasoning_effort", last)
+        self.assertNotIn("chat_template_kwargs", last)
+        ling.chat("x", "Translate.", TRANSLATE)
+        self.assertEqual(5, len(fake.sent))
+        self.assertNotIn("chat_template_kwargs", fake.sent[4][1])
+        self.assertNotIn("reasoning_effort", fake.sent[4][1])
+
+    def test_the_last_steps_error_is_raised(self):
+        def respond(url, body):
+            if "reasoning_effort" in body or "chat_template_kwargs" in body:
+                return Response(400, "{}")
+            return Response(422, "{}")
+        fake = Fake(respond)
+        ling, _ = self.client(fake, "custom", key=None, **custom())
+        with self.assertRaises(LingError) as e:
+            ling.chat("x", "Translate.", TRANSLATE)
+        self.assertEqual(422, e.exception.status)
+        self.assertEqual(4, len(fake.sent))
 
     def test_a_400_both_ways_is_not_the_field(self):
         fake = Fake(lambda u, b: Response(400, "{}"))
@@ -150,7 +214,7 @@ class TemplateKwargs(Base):
         with self.assertRaises(LingError) as e:
             ling.chat("x", "Translate.", TRANSLATE)
         self.assertEqual(400, e.exception.status)
-        self.assertEqual(2, len(fake.sent))
+        self.assertEqual(4, len(fake.sent))
         fake.respond = lambda u, b: answer()
         ling.chat("x", "Translate.", TRANSLATE)
         self.assertIn("chat_template_kwargs", fake.sent[-1][1])
