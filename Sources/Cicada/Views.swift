@@ -1139,18 +1139,18 @@ struct MainWindowView: View {
 
     private func activeTab(_ s: Session) -> String { importer.status(of: s) != nil ? "transcript" : tab }
 
-    private func tabs(_ s: Session) -> some View {
+    private func tabs(_ s: Session, spacing: CGFloat = 22) -> some View {
         let importing = importer.status(of: s) != nil
         let active = activeTab(s)
-        return HStack(alignment: .center, spacing: 22) {
+        return HStack(alignment: .center, spacing: spacing) {
             tabButton(L("纪要"), id: "notes", active: active, badge: importing ? L("转完后生成") : nil).disabled(importing)
             tabButton(L("文字记录"), id: "transcript", active: active, count: s.lines.count)
         }
     }
 
-    private func tools(_ s: Session) -> some View {
+    private func tools(_ s: Session, spacing: CGFloat = 22) -> some View {
         let active = activeTab(s)
-        return HStack(alignment: .center, spacing: 22) {
+        return HStack(alignment: .center, spacing: spacing) {
             if active == "transcript" {
                 Segments(options: [("both", L("双语")), ("src", L("原文")), ("dst", L("译文"))], value: view) { view = $0 }
             } else if wideEnough, !s.lines.isEmpty {
@@ -1162,13 +1162,13 @@ struct MainWindowView: View {
                     .foregroundStyle(showQuotes ? Palette.ink : Palette.secondary)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).fixedSize()
                 .help(showQuotes ? L("收起原话") : L("在纪要旁显示原话"))
             }
             Button { sharing = s } label: {
                 Text("分享…").font(.system(size: 13)).foregroundStyle(Palette.secondary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).fixedSize()
             .disabled((s.lines.isEmpty && (s.notes?.isEmpty ?? true)) || store.liveID == s.id || importer.status(of: s) != nil)
             .sheet(item: $sharing) { shared in ShareSheet(session: shared) { sharing = nil } }
             if s.hasAudio, store.liveID != s.id, importer.status(of: s) == nil {
@@ -1216,7 +1216,7 @@ struct MainWindowView: View {
     }
 
     private func pinnedBar(_ s: Session, column: CGFloat = 680, inset: CGFloat = 40, toTop: @escaping () -> Void) -> some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 14) {
             Button(action: toTop) {
                 HStack(spacing: 6) {
                     if s.id == store.liveID { BreathingDot(size: 6) }
@@ -1226,10 +1226,10 @@ struct MainWindowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).help(L("回到顶部"))
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             Rectangle().fill(Self.hairline).frame(width: 1, height: 14)
-            tabs(s).padding(.top, 6)
-            tools(s)
+            tabs(s, spacing: 12).padding(.top, 6).layoutPriority(1)
+            tools(s, spacing: 12).layoutPriority(1)
         }
         .frame(maxWidth: column)
         .padding(.horizontal, inset).frame(height: 44)
