@@ -67,6 +67,7 @@ public sealed class ListenEngine
     }
     public double Level { get; private set; }
     public event Action? Changed;
+    public event Action<string, string>? Translated;
 
     public ListenEngine(LingClient ling, Translator translator, SessionStore store, NotesEngine notes, AppSettings settings)
     {
@@ -402,6 +403,8 @@ public sealed class ListenEngine
         }
         if (joined) store.Replace(id, line.Copy()); else store.Append(id, line.Copy());
         Fixes?.ApplyKnown(id, line.Id);
+        var firstTime = !joined && heard.Translation is null;
+        if (heard.Translation is { } said && heard.Lang != target) Translated?.Invoke(said, target);
 
         var retranslate = (joined || line.Dst is null) && line.SrcLang != target;
         var context = line.SrcLang != target && ling.Usable ? Fixes?.Context(id, line.Id) : null;
@@ -430,6 +433,7 @@ public sealed class ListenEngine
                 }
                 store.Replace(id, copy);
                 Changed?.Invoke();
+                if (firstTime && retranslate) Translated?.Invoke(dst, target);
             });
         }
     }

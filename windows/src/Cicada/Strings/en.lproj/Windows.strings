@@ -369,3 +369,10 @@
 "已停止记录；插好麦克风后再开始听。" = "Stopped recording. Plug the microphone back in, then start listening.";
 "听不到电脑的声音了" = "Can't hear the PC's audio anymore";
 "已停止记录；稍后再开始听，或重启电脑后再试。" = "Stopped recording. Start listening again in a moment, or restart the PC and try again.";
+
+/* 边说边译 and 听对方的译文 (Settings › Interpreting). */
+"边说边译" = "Interpret as you speak";
+"说完一句就译一句，不用等你松开按键" = "Each sentence is translated and spoken as soon as you finish it, without waiting for you to let go of the key";
+"听对方的译文" = "Hear their translation";
+"把对方说的话翻成你的语言念给你听；建议戴耳机" = "Speaks what the other side says, translated into your language, only to you. Headphones recommended.";
+"听会议室时不会念出来，免得被麦克风收进去" = "Not spoken while listening to the room, so the microphone doesn't pick it up";

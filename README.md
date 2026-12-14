@@ -77,6 +77,8 @@ Hold the right `⌥` key and speak so the other side hears your translated voice
 
 On a Mac, you can also turn on **Hands-free** in **Settings › Interpreting**: just start talking while listening to a meeting, the meeting audio automatically ducks, and your translated voice goes out after a 1-second pause. It pauses while the mic is on, and we recommend switching back to the talk key when others are nearby so their voices aren't mistaken for yours.
 
+On Windows, **Interpret as you speak** (on by default, in **Settings › Interpreting**) cuts what you say at each pause and sends every sentence, in your cloned voice if you picked it, while the key is still held. **Hear their translation** speaks what the other side says, translated, only to you, even if they don't use Cicada; headphones are recommended.
+
 Turning on interpreting switches the system microphone to BlackHole 2ch, a virtual driver you can download and install with one click. With a Ling API key, you can use natural voices or clone your own voice from an 8 to 30 second recording; without a key, you can still use built-in macOS voices. Windows and Linux interpreting, and Android's In person, can use your own voice too, cloned from a 10 to 15 second recording with a Ling key.
 
 <p align="center">

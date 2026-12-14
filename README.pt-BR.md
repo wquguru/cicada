@@ -77,6 +77,8 @@ Mantenha pressionada a tecla `⌥` direita e fale para que o outro lado ouça a 
 
 No Mac, você também pode ativar o **Mãos livres** em **Configurações › Interpretação**: basta começar a falar enquanto escuta uma reunião, o áudio da reunião diminui automaticamente e a sua voz traduzida sai após 1 segundo de pausa. Ele pausa enquanto o microfone está ligado, e recomendamos voltar para a tecla de fala quando houver outras pessoas por perto, para que as vozes delas não sejam confundidas com a sua.
 
+No Windows, **Interpretar enquanto você fala** (ativado por padrão, em **Configurações › Interpretação**) corta sua fala a cada pausa e envia cada frase, com a sua voz clonada se você a escolheu, enquanto a tecla ainda está pressionada. **Ouvir a tradução deles** fala, só para você, o que a outra pessoa diz já traduzido, mesmo que ela não use o Cicada; recomendamos fones de ouvido.
+
 Ativar a interpretação troca o microfone do sistema para o BlackHole 2ch, um driver virtual que você pode baixar e instalar com um clique. Com uma chave de API Ling, você pode usar vozes naturais ou clonar a sua própria voz a partir de uma gravação de 8 a 30 segundos; sem chave, você ainda pode usar as vozes integradas do macOS. A interpretação no Windows e no Linux, e o modo Presencial do Android, também podem usar a sua própria voz, clonada a partir de uma gravação de 10 a 15 segundos com uma chave Ling.
 
 <p align="center">

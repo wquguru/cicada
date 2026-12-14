@@ -248,6 +248,20 @@ sealed class DeviceRecorder
 
     public DeviceRecorder(string id) { this.id = id; }
 
+    int drained;
+
+    public short[] Drain()
+    {
+        lock (samples)
+        {
+            var n = samples.Count - drained;
+            if (n <= 0) return [];
+            var piece = samples.GetRange(drained, n).ToArray();
+            drained += n;
+            return piece;
+        }
+    }
+
     public void Start()
     {
         running = true;

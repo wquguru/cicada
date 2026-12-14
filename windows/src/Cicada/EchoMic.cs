@@ -25,6 +25,20 @@ sealed class EchoMic
         ready.Wait(2000);
     }
 
+    int drained;
+
+    public short[] Drain()
+    {
+        lock (samples)
+        {
+            var n = samples.Count - drained;
+            if (n <= 0) return [];
+            var piece = samples.GetRange(drained, n).ToArray();
+            drained += n;
+            return piece;
+        }
+    }
+
     public short[] Stop()
     {
         running = false;

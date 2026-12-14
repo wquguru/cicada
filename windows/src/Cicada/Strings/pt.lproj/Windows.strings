@@ -369,3 +369,10 @@
 "已停止记录；插好麦克风后再开始听。" = "Gravação parada. Reconecte o microfone e comece a ouvir de novo.";
 "听不到电脑的声音了" = "Não é mais possível ouvir o áudio do PC";
 "已停止记录；稍后再开始听，或重启电脑后再试。" = "Gravação parada. Comece a ouvir de novo daqui a pouco ou reinicie o PC e tente outra vez.";
+
+/* 边说边译 and 听对方的译文 (Settings › Interpreting). */
+"边说边译" = "Interpretar enquanto você fala";
+"说完一句就译一句，不用等你松开按键" = "Cada frase é traduzida e falada assim que você termina, sem esperar você soltar a tecla";
+"听对方的译文" = "Ouvir a tradução deles";
+"把对方说的话翻成你的语言念给你听；建议戴耳机" = "Fala só para você o que a outra pessoa diz, traduzido para o seu idioma. Recomendamos fones de ouvido.";
+"听会议室时不会念出来，免得被麦克风收进去" = "Não é falado enquanto você escuta a sala, para o microfone não captar";

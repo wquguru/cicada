@@ -259,6 +259,8 @@ sealed partial class SettingsWindow : Window
         yield return Label(L("说话"));
         yield return Group(
             Card(null, L("按住说话"), keyHelp, keyControl),
+            Card(null, L("边说边译"), L("说完一句就译一句，不用等你松开按键"), Ui.Switch(s.SpeakLive, v => { s.SpeakLive = v; Save(); }, L("边说边译"))),
+            Card(null, L("听对方的译文"), s.ListensToRoom || s.HearsBoth ? L("听会议室时不会念出来，免得被麦克风收进去") : L("把对方说的话翻成你的语言念给你听；建议戴耳机"), Ui.Switch(s.HearThem, v => { s.HearThem = v; Save(); }, L("听对方的译文"))),
             Card(null, L("我说的语言"), null, Ui.Choice([("system", LF("跟随系统（%@）", mine)), .. Languages.Sources.Select(x => (x.Code, x.Name))], s.SpeakFrom, v => { s.SpeakFrom = v; Save(); Render(); })),
             Card(null, L("线上的人听到的语言"), s.SpeakTo == "room" ? LF("现在是 %@", Ui.TargetName(target)) : null,
                 Ui.Choice([("room", L("对方说的语言")), .. Languages.Targets.Select(t => (t.Code, t.Name))], s.SpeakTo, v => { s.SpeakTo = v; Save(); Render(); })),

@@ -147,24 +147,17 @@ public sealed class SpeakEngine
                 }
                 if (share > EchoShare) Log.Debug($"speak: the computer played through {share * 100:F0}% of the press, heard with echo cancellation: sending");
             }
-            var to = Target;
             State = Phase.Translating; Said = Heard = Problem = null;
             Changed?.Invoke();
-            Heard? heard = null;
-            try { heard = await translator.Hear(wav, to, MyLanguage, Priority.Speak); }
-            catch (LingException e) { Log.Debug($"speak: hear failed {e.Message}"); return Fail(e.Failure is LingException.Kind.Network or LingException.Kind.Timeout ? (ling.Config.IsLing ? Strings.L("连不上 Ling，没有发出去") : Strings.LF("连不上 %@，没有发出去", ling.Config.Name)) : Strings.L("这句没翻译成 · 没有说出去")); }
-            if (heard is null) return Fail(Strings.L("没听清，没有发出去"));
-            if (PressSpeech.Filler(heard.Original))
+            var (prepared, problem) = await Prepare(wav);
+            if (problem is not null) return Fail(problem);
+            if (prepared is null)
             {
-                Log.Debug("speak: only a filler heard, nothing sent");
                 State = Phase.Idle; pressedAt = null;
                 Changed?.Invoke();
                 return null;
             }
-            Said = heard.Original;
-            var text = heard.Translation;
-            if (text is null && heard.Lang != to) text = await translator.Translate(heard.Original, heard.Lang, to, Translator.Kind.Sentence, Priority.Speak);
-            if (string.IsNullOrWhiteSpace(text)) return Fail(Strings.L("这句没翻译成 · 没有说出去"));
+            var (heard, text, to) = (prepared.Heard, prepared.Text, prepared.To);
             if (!sink.Ready) return Fail(Strings.L("没有虚拟麦克风 · 没有说出去"));
             var translatedAt = DateTime.UtcNow;
             Heard = text;
@@ -178,6 +171,147 @@ public sealed class SpeakEngine
             State = Phase.Idle;
             Changed?.Invoke();
             return text;
+        }
+        finally { one.Release(); }
+    }
+
+    public sealed record Prepared(Heard Heard, string Text, string To);
+
+    async Task<(Prepared? value, string? problem)> Prepare(byte[] wav)
+    {
+        var to = Target;
+        Heard? heard = null;
+        try { heard = await translator.Hear(wav, to, MyLanguage, Priority.Speak); }
+        catch (LingException e)
+        {
+            Log.Debug($"speak: hear failed {e.Message}");
+            return (null, e.Failure is LingException.Kind.Network or LingException.Kind.Timeout ? (ling.Config.IsLing ? Strings.L("连不上 Ling，没有发出去") : Strings.LF("连不上 %@，没有发出去", ling.Config.Name)) : Strings.L("这句没翻译成 · 没有说出去"));
+        }
+        if (heard is null) return (null, Strings.L("没听清，没有发出去"));
+        if (PressSpeech.Filler(heard.Original))
+        {
+            Log.Debug("speak: only a filler heard, nothing sent");
+            return (null, null);
+        }
+        Said = heard.Original;
+        var text = heard.Translation;
+        if (text is null && heard.Lang != to) text = await translator.Translate(heard.Original, heard.Lang, to, Translator.Kind.Sentence, Priority.Speak);
+        if (string.IsNullOrWhiteSpace(text)) return (null, Strings.L("这句没翻译成 · 没有说出去"));
+        return (new Prepared(heard, text, to), null);
+    }
+
+    public Live BeginLive(ISpeechSink sink, bool echoCancelled = false) => new(this, sink, echoCancelled);
+
+    public sealed class Live
+    {
+        sealed record Step(Prepared? Value, string? Problem, DateTimeOffset At);
+
+        readonly SpeakEngine engine;
+        readonly SessionSink sink;
+        readonly bool echoCancelled;
+        readonly TalkCutter cutter = new();
+        readonly System.Threading.Channels.Channel<Task<Step>> steps = System.Threading.Channels.Channel.CreateUnbounded<Task<Step>>(new() { SingleReader = true });
+        readonly Task consumer;
+        readonly DateTimeOffset begun = DateTimeOffset.Now;
+        readonly double? begunMono;
+        string? problem;
+        volatile bool cancelled;
+        int voiced, pieces;
+        DateTime lastFed = DateTime.UtcNow;
+
+        internal Live(SpeakEngine engine, ISpeechSink inner, bool echoCancelled)
+        {
+            this.engine = engine; this.echoCancelled = echoCancelled;
+            sink = new SessionSink(inner);
+            begunMono = engine.Echo?.Now;
+            cutter.Emitted += OnPiece;
+            consumer = Task.Run(Consume);
+        }
+
+        public int Pieces => pieces;
+
+        public void Push(ReadOnlySpan<short> samples)
+        {
+            lastFed = DateTime.UtcNow;
+            cutter.Feed(samples);
+        }
+
+        void OnPiece(TalkCutter.Piece piece)
+        {
+            pieces++;
+            var start = piece.Start / (double)TalkCutter.Rate;
+            var at = begun.AddSeconds(start);
+            var wav = Wav.Bytes(piece.Samples);
+            var echoStart = begunMono + start;
+            var echoEnd = echoStart + piece.Seconds;
+            steps.Writer.TryWrite(Task.Run(async () =>
+            {
+                if (engine.Echo is { } echo && echoStart is { } from)
+                {
+                    var share = echo.Fraction(from, echoEnd!.Value);
+                    if (EchoDrop(echoCancelled, share))
+                    {
+                        Log.Debug($"speak: the computer played through {share * 100:F0}% of this piece on the plain mic (echo), not sent");
+                        return new Step(null, Strings.L("对方在说话时说的，没有说出去"), at);
+                    }
+                }
+                var (value, why) = await engine.Prepare(wav);
+                return new Step(value, why, at);
+            }));
+            engine.Phase_(Phase.Translating);
+        }
+
+        async Task Consume()
+        {
+            await foreach (var task in steps.Reader.ReadAllAsync())
+            {
+                var step = await task;
+                if (cancelled) continue;
+                if (step.Problem is not null) { problem = step.Problem; continue; }
+                if (step.Value is null) continue;
+                if (await engine.Utter(step.Value, step.At, sink)) voiced++;
+                else problem = engine.systemVoice.Has(step.Value.To) ? Strings.L("没能发出声音") : Strings.L("这台电脑没有这种语言的声音，没有发出去");
+            }
+            await sink.Close();
+        }
+
+        public void Cancel()
+        {
+            cancelled = true;
+            steps.Writer.TryComplete();
+            _ = consumer.ContinueWith(_ => engine.Finished(), TaskScheduler.Default);
+        }
+
+        public async Task<string?> Finish()
+        {
+            cutter.Flush();
+            steps.Writer.Complete();
+            await consumer;
+            Log.Debug($"speak: live press cut into {pieces} piece(s), {voiced} spoken");
+            if (voiced == 0 && problem is not null) return engine.Fail(problem);
+            engine.Finished();
+            return engine.Heard;
+        }
+    }
+
+    void Phase_(Phase phase) { if (State != Phase.Speaking) { State = phase; Changed?.Invoke(); } }
+
+    void Finished()
+    {
+        State = Phase.Idle; pressedAt = null;
+        Changed?.Invoke();
+    }
+
+    async Task<bool> Utter(Prepared p, DateTimeOffset at, ISpeechSink sink)
+    {
+        await one.WaitAsync();
+        try
+        {
+            Heard = p.Text; Said = p.Heard.Original;
+            State = Phase.Speaking;
+            Changed?.Invoke();
+            Record(p.Heard, p.Text, p.To, at);
+            return await Voice(p.Text, p.To, sink);
         }
         finally { one.Release(); }
     }
@@ -210,10 +344,13 @@ public sealed class SpeakEngine
     public string ChosenVoice(string language) =>
         VoiceCatalog.Chosen(settings, language, ling.Config, ling.Speaks, systemVoice.Has(language), CloneReady);
 
-    public async Task<bool> Voice(string text, string language, ISpeechSink sink)
+    public bool Busy => State is Phase.Recording or Phase.Translating or Phase.Speaking;
+
+    public async Task<bool> Voice(string text, string language, ISpeechSink sink, bool allowClone = true)
     {
         var config = ling.Config;
         var id = ChosenVoice(language);
+        if (!allowClone && id == VoiceCatalog.CloneId) id = VoiceCatalog.DefaultId(language, config, ling.Speaks, systemVoice.Has(language));
         var prefix = config.IsLing ? VoiceCatalog.MingPrefix : VoiceCatalog.CloudPrefix;
         var reference = id == VoiceCatalog.CloneId ? Reference?.Reference() : null;
         if ((id.StartsWith(prefix) || reference is not null) && ling.Speaks)
@@ -246,6 +383,91 @@ public sealed class SpeakEngine
         await sink.End();
         LastVoice = "system";
         return true;
+    }
+}
+
+public sealed class IncomingVoice
+{
+    public const int MaxWaiting = 3;
+    public const double MaxAge = 12;
+
+    readonly SpeakEngine engine;
+    readonly Func<ISpeechSink> sink;
+    readonly Func<bool> enabled;
+    readonly Func<DateTime> clock;
+    readonly Queue<(string text, string language, DateTime at)> queue = new();
+    bool running;
+    public int Dropped { get; private set; }
+    public int Spoken { get; private set; }
+
+    public IncomingVoice(SpeakEngine engine, Func<ISpeechSink> sink, Func<bool> enabled, Func<DateTime>? clock = null)
+    {
+        this.engine = engine; this.sink = sink; this.enabled = enabled; this.clock = clock ?? (() => DateTime.UtcNow);
+    }
+
+    public int Waiting { get { lock (queue) return queue.Count; } }
+
+    public void Add(string text, string language)
+    {
+        if (!enabled() || string.IsNullOrWhiteSpace(text)) return;
+        lock (queue)
+        {
+            queue.Enqueue((text.Trim(), language, clock()));
+            Trim();
+            if (running) return;
+            running = true;
+        }
+        _ = Task.Run(Loop);
+    }
+
+    void Trim()
+    {
+        var now = clock();
+        while (queue.Count > 0 && (queue.Count > MaxWaiting || (now - queue.Peek().at).TotalSeconds > MaxAge)) { queue.Dequeue(); Dropped++; }
+    }
+
+    async Task Loop()
+    {
+        while (true)
+        {
+            (string text, string language, DateTime at) item;
+            lock (queue)
+            {
+                Trim();
+                if (queue.Count == 0 || !enabled()) { queue.Clear(); running = false; return; }
+                item = queue.Peek();
+            }
+            if (engine.Busy) { await Task.Delay(150); continue; }
+            lock (queue) queue.Dequeue();
+            try { if (await engine.Voice(item.text, item.language, sink(), allowClone: false)) Spoken++; }
+            catch (Exception e) { Log.Debug($"incoming voice: failed {e.GetType().Name}"); }
+        }
+    }
+}
+
+public sealed class SessionSink(ISpeechSink inner) : ISpeechSink
+{
+    int rate;
+    bool open;
+    public bool Ready => inner.Ready;
+
+    public void Begin(int rate)
+    {
+        if (open && rate == this.rate) return;
+        if (open) inner.End().GetAwaiter().GetResult();
+        inner.Begin(rate);
+        this.rate = rate; open = true;
+    }
+
+    public void Write(byte[] pcm) => inner.Write(pcm);
+
+    public Task End() => Task.CompletedTask;
+
+    public async Task Close()
+    {
+        if (!open) return;
+        open = false;
+        await inner.End();
     }
 }
 

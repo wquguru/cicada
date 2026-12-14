@@ -67,6 +67,10 @@ sealed class Controller
     public static string? Arrived;
     PushToTalk? talk;
     SpeakBar? speakBar;
+    SpeakEngine.Live? live;
+    DispatcherTimer? liveTimer;
+    int liveSent;
+    public IncomingVoice Incoming { get; private set; } = null!;
     EchoMic? echoMic;
     bool echoLogged;
     DeviceRecorder? mic;
@@ -112,6 +116,9 @@ sealed class Controller
             () => Listen.Listening && Listen.SessionId is { } id && Store.Get(id) is { } s ? (id, s.StartedAt) : null, WindowsVoice);
         Speak.Changed += () => Dispatch.BeginInvoke(() => { speakBar ??= new SpeakBar(this); speakBar.Refresh(); });
         Speak.Reference = OwnVoice;
+        Incoming = new IncomingVoice(Speak, () => new DeviceSpeaker(() => Endpoints.Default(Endpoints.Flow.Render)),
+            () => Settings.HearThem && !Settings.ListensToRoom && !Settings.HearsBoth && !Endpoints.SpeakerIsCable());
+        Listen.Translated += (text, language) => Incoming.Add(text, language);
         Listen.Voiceprint = new WinVoiceprint();
         var loudness = new LoudnessLog();
         Listen.Loudness = loudness;
@@ -745,6 +752,34 @@ sealed class Controller
         }
         Speak.BeginRecording();
         foreach (var r in roomSources) r.Muted = true;
+        if (Settings.SpeakLive && fakeMic is null) StartLive();
+    }
+
+    void StartLive()
+    {
+        var sink = new DeviceSpeaker(Endpoints.Cable);
+        if (!sink.Ready) return;
+        live = Speak.BeginLive(sink, echoLogged && echoMic?.EchoCancelled == true);
+        liveSent = 0;
+        liveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        liveTimer.Tick += (_, _) => PumpLive();
+        liveTimer.Start();
+        Log.Debug("speak: live, each sentence goes out as soon as it is said");
+    }
+
+    void PumpLive()
+    {
+        if (live is null) return;
+        var chunk = echoMic?.Drain() ?? mic?.Drain() ?? [];
+        if (chunk.Length == 0) return;
+        liveSent += chunk.Length;
+        live.Push(chunk);
+    }
+
+    void EndLive()
+    {
+        liveTimer?.Stop();
+        liveTimer = null;
     }
 
     string? OpenTalkMic(Endpoints.Device m)
@@ -785,6 +820,14 @@ sealed class Controller
     void PressInterrupted()
     {
         foreach (var r in roomSources) r.Muted = false;
+        if (live is { } running)
+        {
+            EndLive(); live = null;
+            StopTalkMic();
+            running.Cancel();
+            Log.Debug("talk: interrupted by another key");
+            return;
+        }
         if (Speak.State != SpeakEngine.Phase.Recording) return;
         StopTalkMic();
         Speak.Cancel();
@@ -810,6 +853,16 @@ sealed class Controller
     void PressEnded()
     {
         foreach (var r in roomSources) r.Muted = false;
+        if (live is { } running)
+        {
+            EndLive(); live = null;
+            var (all, _) = StopTalkMic();
+            if (all.Length < Segmenter.Rate * 3 / 10) { running.Cancel(); return; }
+            if (all.Max(x => Math.Abs((int)x)) < 300) { running.Cancel(); Speak.Report(L("没听到你说话，没有发出去")); return; }
+            running.Push(all[Math.Min(liveSent, all.Length)..]);
+            _ = running.Finish();
+            return;
+        }
         if (Speak.State != SpeakEngine.Phase.Recording) return;
         var (recorded, echoCancelled) = StopTalkMic();
         var pcm = fakeMic is { } f ? Wav.Read(f) : recorded;
