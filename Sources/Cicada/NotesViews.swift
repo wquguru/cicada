@@ -661,6 +661,18 @@ struct TranscriptListView<Partial: View>: View, Equatable {
             && a.voicePending == b.voicePending
     }
 
+    private struct Tail: Equatable {
+        var count: Int
+        var lastID: String?
+        var lastShown: String?
+        var lastDst: String?
+        var partialShown: Bool
+    }
+
+    private var tail: Tail {
+        Tail(count: lines.count, lastID: lines.last?.id, lastShown: lines.last?.shown, lastDst: lines.last?.dst, partialShown: partialShown)
+    }
+
     private var searching: Bool { !terms.isEmpty }
 
     private var groups: [(title: String, start: Double, lines: [TranscriptLine])] {
@@ -735,26 +747,25 @@ struct TranscriptListView<Partial: View>: View, Equatable {
                     .padding(.top, 8).padding(.bottom, 12)
                 }
                 .onLegacyBottomDistance { distance in
-                    if UserScroll.recent {
-                        if distance < 40 { if !following { following = true } }
-                        else if following, distance > 60 { following = false; seenCount = lines.count }
-                    } else if following, distance > 1 {
-                        follow(proxy)
+                    guard UserScroll.recent else { return }
+                    if distance < 40 {
+                        if !following { following = true }
+                    } else if following, distance > 60 {
+                        following = false
+                        seenCount = lines.count
                     }
                 }
                 .topFade()
                 .onScrollEdgeChange { old, new in
-                    if new.height != old.height || new.container != old.container {
-                        if new.distance > 1 { follow(proxy) }
-                    } else if new.distance < 40 {
+                    guard new.height == old.height, new.container == old.container else { return }
+                    if new.distance < 40 {
                         if !following { following = true }
                     } else if following, new.distance > 60, UserScroll.recent {
                         following = false
                         seenCount = lines.count
                     }
                 }
-                .onChange(of: lines.count) { _, _ in follow(proxy) }
-                .onChange(of: partialShown) { _, _ in follow(proxy) }
+                .onChange(of: tail) { _, _ in follow(proxy) }
                 .onChange(of: currentMatch) { _, id in
                     guard let id, let line = lines.first(where: { $0.id == id }) else { return }
                     reveal(line, anchor: .center, proxy)
@@ -796,9 +807,14 @@ struct TranscriptListView<Partial: View>: View, Equatable {
         followQueued = true
         DispatchQueue.main.async {
             followQueued = false
-            guard following, !searching else { return }
+            guard live, following, !searching else { return }
             proxy.scrollTo("bottom", anchor: .bottom)
         }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     private func newLinesButton(_ action: @escaping () -> Void) -> some View {
@@ -873,10 +889,10 @@ struct TranscriptListView<Partial: View>: View, Equatable {
                             .help(L("文字稍后会再校准一次，字幕不受影响"))
                     }
                 }
-                Text(highlighted(src, current: isMatch)).font(.system(size: 14)).lineSpacing(2).textSelection(.enabled)
+                Text(highlighted(src, current: isMatch)).font(.system(size: 14)).lineSpacing(2)
                 if bilingual, !dst.isEmpty {
                     Text(highlighted(dst, current: isMatch)).font(.system(size: 13)).foregroundStyle(Palette.secondary)
-                        .lineSpacing(2).textSelection(.enabled)
+                        .lineSpacing(2)
                 }
                 if hovered == l.id || revealFixes || latest, !fixed.isEmpty, let onRevert {
                     FixedWords(fixes: fixed, onRevert: onRevert).padding(.top, 2)
@@ -898,9 +914,16 @@ struct TranscriptListView<Partial: View>: View, Equatable {
             : latest || isMatch ? Palette.accentWash
             : marked != nil && ls.contains(where: { $0.voice == marked }) ? SpeakerColor.ink(voices[marked!] ?? 1).opacity(0.07)
             : Color.clear))
+        .contentShape(Rectangle())
         .opacity(dim ? 0.5 : 1)
         .onHover { inside in
             if inside { hovered = l.id } else if hovered == l.id { hovered = nil }
+        }
+        .contextMenu {
+            Button("复制") {
+                let plain = String(src.characters)
+                copy(bilingual && !dst.isEmpty ? "\(plain)\n\(dst)" : plain)
+            }
         }
     }
 
