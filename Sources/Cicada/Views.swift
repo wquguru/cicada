@@ -1102,9 +1102,15 @@ struct MainWindowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func translating(_ s: Session?) -> Bool {
+        guard let s else { return false }
+        return (s.id == store.liveID && model.subtitles != "original") || importer.status(of: s) == .running
+    }
+
     @ViewBuilder private var liveNow: some View {
-        let src = model.liveSource.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !src.isEmpty || !model.languageAsk.isEmpty || model.modelFetch != nil || model.cloud.listening || model.cloud.back != nil {
+        let shown = TranscriptDisplay.live(source: model.liveSource, translation: model.liveTranslation,
+                                           subtitles: model.subtitles, askingLanguage: !model.languageAsk.isEmpty)
+        if !shown.source.isEmpty || !model.languageAsk.isEmpty || model.modelFetch != nil || model.cloud.listening || model.cloud.back != nil {
             HStack(alignment: .top, spacing: 14) {
                 HStack(spacing: 6) {
                     BreathingDot(size: 6)
@@ -1112,10 +1118,13 @@ struct MainWindowView: View {
                 }
                 .frame(width: 52, alignment: .leading).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(src).font(.system(size: 13)).foregroundStyle(Palette.secondary)
-                        .lineLimit(2).truncationMode(.head)
-                    if !model.liveTranslation.isEmpty, model.languageAsk.isEmpty {
-                        Text(model.liveTranslation).font(.system(size: 15)).foregroundStyle(Palette.ink)
+                    if !shown.source.isEmpty {
+                        Text(shown.source).font(.system(size: shown.translation == nil ? 15 : 13))
+                            .foregroundStyle(shown.translation == nil ? Palette.ink : Palette.secondary)
+                            .lineLimit(2).truncationMode(.head)
+                    }
+                    if let dst = shown.translation {
+                        Text(dst).font(.system(size: 15)).foregroundStyle(Palette.ink)
                             .lineLimit(2).truncationMode(.head)
                     }
                     LanguageNotice(model: model).padding(.top, 4)
@@ -1293,9 +1302,10 @@ struct MainWindowView: View {
                     .padding(.bottom, 8)
                     let speakers = settings.speakerVoices ? SpeakerLabels.numbers(s) : [:]
                     let starts = SpeakerLabels.runStarts(s.lines, speakers)
+                    let active = translating(s)
                     ForEach(s.lines) { l in
                         quoteRow(l, speaker: speakers[l.id], picked: quoteJump.map { t in l.id == pickedLine(s, t)?.id } ?? false,
-                                 label: settings.speakerEveryLine || starts.contains(l.id), voices: !speakers.isEmpty).id(l.id)
+                                 label: settings.speakerEveryLine || starts.contains(l.id), voices: !speakers.isEmpty, translating: active).id(l.id)
                     }
                 }
                 .environment(\.speakerNames, SpeakerLabels.names(s))
@@ -1319,17 +1329,30 @@ struct MainWindowView: View {
         s.lines.first(where: { $0.t >= t - 1 }) ?? s.lines.last
     }
 
-    private func quoteRow(_ l: TranscriptLine, speaker: Int?, picked: Bool, label: Bool = true, voices: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func quoteRow(_ l: TranscriptLine, speaker: Int?, picked: Bool, label: Bool = true, voices: Bool = false, translating: Bool = false) -> some View {
+        let row = TranscriptDisplay.quote(l, translating: translating)
+        return VStack(alignment: .leading, spacing: 2) {
             if !label {
             } else if let speaker { SpeakerTag(number: speaker).padding(.bottom, 2) }
             else if voices, l.speaker != "me" { UnknownSpeakerTag().padding(.bottom, 2) }
             else if l.speaker == "me" { MeTag().padding(.bottom, 2) }
-            Text(l.shown).font(.system(size: 12)).foregroundStyle(Palette.secondary).lineSpacing(1)
+            Text(l.shown)
+                .font(.system(size: row.sourcePrimary ? 14 : 12))
+                .foregroundStyle(row.sourcePrimary ? Palette.ink : Palette.secondary)
+                .lineSpacing(row.sourcePrimary ? 2 : 1)
                 .textSelection(.enabled)
-            Text(l.dst ?? L("翻译中…")).font(.system(size: 14)).lineSpacing(2)
-                .foregroundStyle(l.dst == nil ? Palette.secondary : Palette.ink)
-                .textSelection(.enabled)
+            if let translation = row.translation {
+                switch translation {
+                case .text(let text):
+                    Text(text).font(.system(size: 14)).lineSpacing(2)
+                        .foregroundStyle(Palette.ink)
+                        .textSelection(.enabled)
+                case .waiting:
+                    Text(L("翻译中…")).font(.system(size: 14)).lineSpacing(2)
+                        .foregroundStyle(Palette.secondary)
+                        .textSelection(.enabled)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8).padding(.horizontal, 8)
@@ -1504,20 +1527,29 @@ struct MainWindowView: View {
                     }
                     if place, label, !me { PlaceTag(line: l) }
                 }
+                let row = TranscriptDisplay.line(l, view: view, translating: translating(shownSession))
                 if editingLine == l.id, let s = shownSession {
                     LineEditor(line: l, session: s.id, fixes: model.fixes, start: editingStart) { editingLine = nil }
-                } else if view != "dst" {
+                } else if row.showSource {
                     Text(TranscriptSearch.highlighted(TranscriptParagraphs.joinFixed([l]), terms, current: found))
-                        .font(.system(size: view == "src" ? 15 : 13))
-                        .foregroundStyle(view == "src" ? Palette.ink : Palette.tertiary)
+                        .font(.system(size: row.sourcePrimary ? 15 : 13))
+                        .foregroundStyle(row.sourcePrimary ? Palette.ink : Palette.tertiary)
                         .lineSpacing(2)
                         .textSelection(.enabled)
                 }
-                if view != "src" {
-                    Text(l.dst.map { TranscriptSearch.highlighted(AttributedString($0), terms, current: found) } ?? AttributedString(L("翻译中…")))
-                        .font(.system(size: 15)).lineSpacing(3)
-                        .foregroundStyle(l.dst == nil ? Palette.tertiary : Palette.ink)
-                        .textSelection(.enabled)
+                if let translation = row.translation {
+                    switch translation {
+                    case .text(let text):
+                        Text(TranscriptSearch.highlighted(AttributedString(text), terms, current: found))
+                            .font(.system(size: 15)).lineSpacing(3)
+                            .foregroundStyle(Palette.ink)
+                            .textSelection(.enabled)
+                    case .waiting:
+                        Text(L("翻译中…"))
+                            .font(.system(size: 15)).lineSpacing(3)
+                            .foregroundStyle(Palette.tertiary)
+                            .textSelection(.enabled)
+                    }
                 }
                 if hoveredLine == l.id, editingLine != l.id, let s = shownSession {
                     HStack(spacing: 8) {
@@ -1553,6 +1585,63 @@ extension MainWindowView {
                 }
             }
         }
+    }
+}
+
+enum TranscriptDisplay {
+    enum Translation: Equatable {
+        case text(String)
+        case waiting
+    }
+
+    struct Row: Equatable {
+        var showSource: Bool
+        var sourcePrimary: Bool
+        var translation: Translation?
+    }
+
+    static func distinctTranslation(_ line: TranscriptLine) -> String? {
+        guard let dst = line.dst, !dst.isEmpty, dst != line.src, dst != line.shown else { return nil }
+        return dst
+    }
+
+    static func waitingTranslation(_ line: TranscriptLine, translating: Bool) -> Bool {
+        translating && line.dst == nil && line.srcLang != line.dstLang
+    }
+
+    static func quote(_ line: TranscriptLine, translating: Bool) -> Row {
+        if let dst = distinctTranslation(line) {
+            return Row(showSource: true, sourcePrimary: false, translation: .text(dst))
+        }
+        if waitingTranslation(line, translating: translating) {
+            return Row(showSource: true, sourcePrimary: false, translation: .waiting)
+        }
+        return Row(showSource: true, sourcePrimary: true, translation: nil)
+    }
+
+    static func line(_ line: TranscriptLine, view: String, translating: Bool) -> Row {
+        switch view {
+        case "src":
+            return Row(showSource: true, sourcePrimary: true, translation: nil)
+        case "dst":
+            if let dst = line.dst, !dst.isEmpty {
+                return Row(showSource: false, sourcePrimary: false, translation: .text(dst))
+            }
+            if waitingTranslation(line, translating: translating) {
+                return Row(showSource: false, sourcePrimary: false, translation: .waiting)
+            }
+            return Row(showSource: true, sourcePrimary: true, translation: nil)
+        default:
+            return quote(line, translating: translating)
+        }
+    }
+
+    static func live(source: String, translation: String, subtitles: String, askingLanguage: Bool) -> (source: String, translation: String?) {
+        let src = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard subtitles != "original", !askingLanguage else { return (src, nil) }
+        let dst = translation.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !dst.isEmpty, dst != src else { return (src, nil) }
+        return (src, dst)
     }
 }
 
