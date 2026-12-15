@@ -4,7 +4,7 @@ Cicada (知了, formerly Live Subs) turns what a computer plays into live transl
 
 ## Scope
 
-- Mac surfaces: menu bar panel, live notes window (default) or subtitle bar while listening, main window (meeting records), settings, four-step onboarding (system audio, sample meeting, Ling key, speaking if wanted). Push back on anything else before adding UI.
+- Mac surfaces: menu bar panel, live notes window (default) or subtitle bar while listening, main window (meeting records), settings, four-step onboarding (system audio, sample meeting, Ling key, speaking if wanted). Push back on other UI.
 - Nothing the user does needs the Terminal.
 - Listening: Core Audio process tap → on-device language detection and `SpeechAnalyzer` → translation. Voices: a bundled Core ML voiceprint model (`SpeakerID.swift`). Speaking: hold right ⌥ → mic → Ming (with a Ling key) or on-device + translation → voice → BlackHole 2ch virtual mic.
 
@@ -24,14 +24,14 @@ Cicada (知了, formerly Live Subs) turns what a computer plays into live transl
 ## Design
 
 - Ground `#F3F4F6`, white cards (the main window is one white sheet, no cards), ink `#15171C`, one accent `#E8552B` for "live", greys `#5A5F6B` / `#6B7080`. Canvases on claude.ai and the app are the source of truth.
-- Copy is Chinese and short, at most one grey helper line. Chinese text is the localization key; `Resources/{en,ja,ko}.lproj` translate it. SwiftUI literals localize themselves; other UI strings use `L("…")`; never `L()` prompts, logs or stored values. After changing UI text run `python3 scripts/strings.py` (`--write` adds TODOs), and check the English UI, which runs wider.
+- Copy is Chinese and short, at most one grey helper line. Chinese text is the localization key; `Resources/{en,ja,ko,pt}.lproj` translate it. SwiftUI literals localize themselves; other UI strings use `L("…")`; never `L()` prompts, logs or stored values. After changing UI text run `python3 scripts/strings.py` (`--write` adds TODOs), and check the English UI, which runs wider.
 - The logo geometry is kept in step in `CicadaLogo` (`Onboarding.swift`), `Sources/CicadaIcon` and `site/icon.svg`; then rerun `scripts/site-images.sh`.
 
 ## Layout
 
 - `Sources/Cicada`: the app, one concern per file. Engines are UI-free (`ListenEngine`, `SpeakEngine`, `Notes`, `Ling`…); `AppModel` wires them and holds the debug commands. Settings keys: `AppSettings` in `Settings.swift`.
 - `Sources/CicadaIcon`: renders the icon set. `site/`: the website, built by `scripts/site.py`. `server/`: the Worker on cicada.indaloop.app (site, shared meetings); `node --test server/test/*.mjs` against `wrangler dev`.
-- The site is Chinese at `/`, other languages under `/en/` `/ja/` `/ko/`; every `{{t.key}}` comes from `site/i18n/<lang>.json`. `start.html` is the setup page; its `img/start/` shots come from the app per language. `tools/`: test helpers. `Tests/CicadaTests`: unit tests for the pure parts.
+- The site is Chinese at `/`, other languages under `/en/` `/ja/` `/ko/` `/pt/`; every `{{t.key}}` comes from `site/i18n/<lang>.json`. `start.html` is the setup page; its `img/start/` shots come from the app per language. `tools/`: test helpers. `Tests/CicadaTests`: unit tests for the pure parts.
 
 ## Commands
 
@@ -56,6 +56,6 @@ scripts/deploy-site.sh                 # deploy site/ and server/
 - Match existing naming. No comments but TODO, FIXME, MARK, tool directives and licenses (`scripts/comments.py`).
 - Commits are English Conventional Commits (`feat:` `fix:` `docs:` `build:` `refactor:` `test:` `chore:`). `feat:` and `fix:` subjects are the release notes (`scripts/changelog.py`): say what the user gets in one plain sentence, one change per commit. The scope picks the platform: `(windows)` `(android)` `(linux)` `(ios)` `(site)`, anything else is Mac.
 - Release notes have no Chinese but the brand: name UI in English (Listen to › Room).
-- Every user-visible change also gets a Chinese item in `site/changelog.json`; keep `README.md` (English) and `README.{zh-CN,ja,ko}.md` in step.
+- Every user-visible change also gets a Chinese item in `site/changelog.json`; keep `README.md` (English) and `README.{zh-CN,ja,ko,pt-BR}.md` in step.
 - One semver version for every platform, in `VERSION`. Patch for fixes only, minor for features, major only when users of any platform must grant permissions again. Every release ships every platform.
 - Keep this file under 6 KB with these sections (`scripts/check-agents.py`); detail belongs in code and tests.

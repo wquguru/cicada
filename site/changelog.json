@@ -1,5 +1,26 @@
 [
   {
+    "version": "1.12.0",
+    "date": null,
+    "title": "新增巴西葡萄牙语界面",
+    "summary": "Cicada 的界面和官网现在也有巴西葡萄牙语，Mac、Windows、Linux、Android 和 iPhone 都能用。",
+    "image": null,
+    "items": [
+      {
+        "kind": "new",
+        "platforms": [
+          "mac",
+          "windows",
+          "android",
+          "linux",
+          "ios"
+        ],
+        "title": "界面新增巴西葡萄牙语（Português）。",
+        "text": "系统语言是葡萄牙语时自动使用；Windows、Linux 和 Android 也能在设置里的“界面语言”中手动选择。官网新增葡萄牙语版本，分享出去的会议页面也会按浏览器语言显示葡萄牙语。"
+      }
+    ]
+  },
+  {
     "version": "1.11.0",
     "date": "2026-11-29",
     "title": "iPhone 版公开测试，Mac 版通过公证",
