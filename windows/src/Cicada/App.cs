@@ -1341,6 +1341,9 @@ sealed class Controller
         ["confirmingEnd"] = ConfirmingEnd,
         ["voices"] = Listen.SessionId is { } vid && Store.Get(vid) is { } vs ? string.Join(",", vs.Lines.Where(l => l.Speaker == "them").Select(l => SpeakerLabels.Numbers(vs.Lines).TryGetValue(l.Id, out var n) ? n.ToString() : l.Voice is { } v ? $"v{v}" : "-")) : "",
         ["speak"] = Settings.Speak,
+        ["speakLive"] = Settings.SpeakLive,
+        ["hearThem"] = Settings.HearThem,
+        ["incoming"] = $"spoken={Incoming.Spoken} dropped={Incoming.Dropped} waiting={Incoming.Waiting}",
         ["speakState"] = Speak.State.ToString(),
         ["speakTarget"] = Speak.Target,
         ["said"] = Speak.Said,
@@ -1505,6 +1508,8 @@ static class DebugServer
                 return new JsonObject { ["onCable"] = Endpoints.SpeakerIsCable(), ["speaker"] = Endpoints.Default(Endpoints.Flow.Render)?.Name, ["notified"] = app.Settings.CableSpeakerNotified,
                     ["defaults"] = string.Join(" ", Endpoints.Defaults().OrderBy(d => d.Key).Select(d => $"{d.Key}={(Endpoints.CableIds().Contains(d.Value) ? "cable" : "real")}")) };
             case "fakemic": app.SetFakeMic(arg == "off" ? null : arg); break;
+            case "hearthem": app.Settings.HearThem = arg != "off"; app.Settings.Save(); app.SettingsChanged(); break;
+            case "speaklive": app.Settings.SpeakLive = arg != "off"; app.Settings.Save(); app.SettingsChanged(); break;
             case "talkmic": app.SetTalkMic(arg is "" or "off" ? null : arg); break;
             case "record": _ = app.RecordCable(arg); break;
             case "rename": { var p = arg.Split(' ', 2); app.Store.Rename(p[0], p.Length > 1 ? p[1] : ""); break; }
