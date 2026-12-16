@@ -28,7 +28,7 @@
 
 <p align="center">⭐ Star this repo if you find it useful so you can find it again later</p>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></p>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.pt-BR.md">Português</a></p>
 
 > [!WARNING]
 > **Notice**: Cicada has nothing to do with any cryptocurrency, token or NFT. We have never issued a coin and never will.
@@ -76,6 +76,8 @@ On a Mac, the small arrow beside the button picks which microphone to use (an iP
 Hold the right `⌥` key and speak so the other side hears your translated voice in the meeting app.
 
 On a Mac, you can also turn on **Hands-free** in **Settings › Interpreting**: just start talking while listening to a meeting, the meeting audio automatically ducks, and your translated voice goes out after a 1-second pause. It pauses while the mic is on, and we recommend switching back to the talk key when others are nearby so their voices aren't mistaken for yours.
+
+On Windows, **Interpret as you speak** (on by default, in **Settings › Interpreting**) cuts what you say at each pause and sends every sentence, in your cloned voice if you picked it, while the key is still held. **Hear their translation** speaks what the other side says, translated, only to you, even if they don't use Cicada; headphones are recommended.
 
 Turning on interpreting switches the system microphone to BlackHole 2ch, a virtual driver you can download and install with one click. With a Ling API key, you can use natural voices or clone your own voice from an 8 to 30 second recording; without a key, you can still use built-in macOS voices. Windows and Linux interpreting, and Android's In person, can use your own voice too, cloned from a 10 to 15 second recording with a Ling key.
 

@@ -39,6 +39,8 @@ public sealed class AppSettings
     [JsonPropertyName("fixMisheard")] public bool FixMisheard { get; set; } = true;
     [JsonPropertyName("askNames")] public bool AskNames { get; set; } = true;
     [JsonPropertyName("speak")] public bool Speak { get; set; }
+    [JsonPropertyName("speakLive")] public bool SpeakLive { get; set; } = true;
+    [JsonPropertyName("hearThem")] public bool HearThem { get; set; }
     [JsonPropertyName("talkKey")] public string TalkKey { get; set; } = Cicada.TalkKey.Default;
     [JsonPropertyName("speakFrom")] public string SpeakFrom { get; set; } = "system";
     [JsonPropertyName("speakTo")] public string SpeakTo { get; set; } = "room";

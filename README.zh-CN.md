@@ -28,7 +28,7 @@
 
 <p align="center">⭐ 觉得有用请点个 Star，方便随时找回</p>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></p>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.pt-BR.md">Português</a></p>
 
 > [!WARNING]
 > **声明**: 知了与任何加密货币、代币或 NFT 无关，从未发行、也不会发行任何币。
@@ -76,6 +76,8 @@ Mac 上点按钮旁的小箭头能单独换麦克风（比如 iPhone 或会议�
 按住右 `⌥` 说话，对方就能在会议软件里听到翻译后的语音。
 
 Mac 上还能在“设置 › 同声传译”打开“不用按键”：听会时直接开口，会议声音会自动压低，停顿 1 秒后译文就说出去。打开麦克风时它会暂停，身边有人时也建议改回按键，免得把别人的话当成你。
+
+Windows 上，“边说边译”（默认开启，在“设置 › 同声传译”）会在你停顿时把话切开，按住说话键期间就一句一句送出，选了“我自己的声音”就用你的声音。“听对方的译文”会把对方说的话翻译后只念给你听，对方不用装知了；建议戴耳机。
 
 开启后会把系统麦克风切到一键下载安装的虚拟驱动 BlackHole 2ch。填了 Ling API key 可以用自然人声，或用 8 到 30 秒录音克隆你自己的声音；不填也能用 Mac 自带语音。Windows、Linux 的同传和 Android 的面对面也能用你自己的声音，填了 Ling key 后录 10 到 15 秒即可。
 

@@ -1,0 +1,11 @@
+CFBundleName = "Cicada";
+CFBundleDisplayName = "Cicada";
+NSAudioCaptureUsageDescription = "O Cicada lê o som que o seu Mac está reproduzindo para criar legendas ao vivo.";
+NSMicrophoneUsageDescription = "Enquanto você mantém a tecla de fala pressionada, o Cicada usa o microfone para traduzir o que você diz para o idioma do outro lado. Quando ele escuta uma reunião na sala, o microfone capta as pessoas que estão lá.";
+NSSpeechRecognitionUsageDescription = "O Cicada usa o reconhecimento de fala para transformar áudio em texto.";
+NSLocalNetworkUsageDescription = "Somente para acessar o servidor de IA que você configurou na sua rede local. O Cicada não procura nem se conecta a outros dispositivos.";
+NSDocumentsFolderUsageDescription = "Para salvar as notas e a transcrição de cada reunião na pasta que você escolheu.";
+NSDesktopFolderUsageDescription = "Para salvar as notas e a transcrição de cada reunião na pasta que você escolheu.";
+NSDownloadsFolderUsageDescription = "Para salvar as notas e a transcrição de cada reunião na pasta que você escolheu.";
+NSRemovableVolumesUsageDescription = "Para salvar as notas e a transcrição de cada reunião na pasta que você escolheu.";
+NSNetworkVolumesUsageDescription = "Para salvar as notas e a transcrição de cada reunião na pasta que você escolheu.";

@@ -1496,8 +1496,8 @@ static class Tests
 
     sealed class Sink : ISpeechSink
     {
-        public int Rate; public readonly List<byte[]> Chunks = [];
-        public void Begin(int rate) => Rate = rate;
+        public int Rate, Begins; public readonly List<byte[]> Chunks = [];
+        public void Begin(int rate) { Rate = rate; Begins++; }
         public void Write(byte[] pcm) => Chunks.Add(pcm);
         public Task End() => Task.CompletedTask;
         public bool Ready { get; init; } = true;
@@ -1508,6 +1508,118 @@ static class Tests
         public int Calls;
         public Task<(byte[] pcm, int rate)?> Speak(string text, string language) { Calls++; return Task.FromResult<(byte[], int)?>((new byte[480], 16000)); }
         public bool Has(string language) => true;
+    }
+
+    public static void CutsTheTalkAtItsPauses()
+    {
+        var pieces = new List<TalkCutter.Piece>();
+        var cutter = new TalkCutter();
+        cutter.Emitted += pieces.Add;
+        var audio = Silence(0.3).Concat(Tone(1.5, syllables: false)).Concat(Silence(0.7)).Concat(Tone(2.0, syllables: false)).Concat(Silence(0.7)).ToArray();
+        for (var i = 0; i < audio.Length; i += 1000) cutter.Feed(audio.AsSpan(i, Math.Min(1000, audio.Length - i)));
+        cutter.Flush();
+        Equal(2, pieces.Count, "two sentences, two pieces");
+        Check(pieces[0].Seconds is > 1.5 and < 3.0 && pieces[1].Seconds is > 2.0 and < 3.3, "each with its speech");
+        Check(pieces[1].Start >= pieces[0].Start + pieces[0].Samples.Length, "in order, nothing shared");
+        Check(pieces[0].Start == 0, "the first starts with the talk");
+
+        var none = new List<TalkCutter.Piece>();
+        var quiet = new TalkCutter();
+        quiet.Emitted += none.Add;
+        quiet.Feed(Silence(5));
+        quiet.Flush();
+        Equal(0, none.Count, "a quiet mic cuts nothing");
+
+        var tail = new List<TalkCutter.Piece>();
+        var short1 = new TalkCutter();
+        short1.Emitted += tail.Add;
+        short1.Feed(Tone(0.6, syllables: false));
+        short1.Flush();
+        Equal(1, tail.Count, "words still going when the key is released are kept");
+    }
+
+    public static void CutsALongTalkWithoutPausesSoftly()
+    {
+        var pieces = new List<TalkCutter.Piece>();
+        var cutter = new TalkCutter();
+        cutter.Emitted += pieces.Add;
+        var audio = Tone(14, syllables: false);
+        for (var i = 0; i < audio.Length; i += 1600) cutter.Feed(audio.AsSpan(i, Math.Min(1600, audio.Length - i)));
+        cutter.Flush();
+        Check(pieces.Count >= 2, "a long run is cut though nobody paused");
+        Check(pieces.All(p => p.Seconds <= 6.3), "no piece longer than the limit");
+        Equal(audio.Length, pieces.Sum(p => p.Samples.Length), "and not one sample is lost");
+    }
+
+    public static async Task SpeaksEachPieceWhileTheKeyIsStillHeld()
+    {
+        var old = LingClient.Spacing;
+        LingClient.Spacing = 0.01;
+        try
+        {
+            var spoken = new List<string>();
+            var fake = new Fake(body =>
+            {
+                if (body.Contains(LingClient.AudioModel))
+                    return body.Length > 105000
+                        ? Reply("LANG: zh-CN\nORIGINAL: 第二句。\nTRANSLATION: Two.")
+                        : Reply("LANG: zh-CN\nORIGINAL: 第一句。\nTRANSLATION: One.");
+                if (body.Contains(LingClient.VoiceModel))
+                {
+                    lock (spoken) spoken.Add(JsonNode.Parse(body)!["input"]!.GetValue<string>());
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("data:{\"type\":\"speech.audio.delta\",\"audio\":\"AAABAA==\"}\n\ndata:{\"type\":\"speech.audio.done\"}\n\n") };
+                }
+                return Reply("x");
+            });
+            var sink = new Sink();
+            var engine = Speaker(Client(fake), new NoVoice(), new AppSettings { SpeakFrom = "zh-CN" });
+            engine.BeginRecording();
+            var live = engine.BeginLive(sink);
+            var audio = Tone(1.5, syllables: false).Concat(Silence(0.7)).Concat(Tone(2.5, syllables: false)).Concat(Silence(0.7)).ToArray();
+            for (var i = 0; i < audio.Length; i += 1600) live.Push(audio.AsSpan(i, Math.Min(1600, audio.Length - i)));
+            Check(live.Pieces >= 1, "the first sentence is cut before the key is released");
+            var last = await live.Finish();
+            Equal("One.,Two.", string.Join(",", spoken), "both sentences voiced, in the order they were said");
+            Equal("Two.", last, "the bar shows the last one");
+            Check(sink.Rate == 24000 && sink.Begins == 1 && sink.Chunks.Count == 2, "one open stream to the virtual mic, not one per sentence");
+            Equal(SpeakEngine.Phase.Idle, engine.State, "and it ends idle");
+        }
+        finally { LingClient.Spacing = old; }
+    }
+
+    public static async Task SaysTheOtherSidesTranslationOnlyToMe()
+    {
+        var old = LingClient.Spacing;
+        LingClient.Spacing = 0.01;
+        try
+        {
+            var spoken = new List<string>();
+            var fake = new Fake(body =>
+            {
+                if (body.Contains(LingClient.VoiceModel))
+                {
+                    lock (spoken) spoken.Add(JsonNode.Parse(body)!["input"]!.GetValue<string>());
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("data:{\"type\":\"speech.audio.delta\",\"audio\":\"AAABAA==\"}\n\ndata:{\"type\":\"speech.audio.done\"}\n\n") };
+                }
+                return Reply("x");
+            });
+            var engine = Speaker(Client(fake), new NoVoice(), new AppSettings());
+            var sinks = new List<Sink>();
+            var off = new IncomingVoice(engine, () => { var s = new Sink(); sinks.Add(s); return s; }, () => false);
+            off.Add("Nothing.", "en");
+            Equal(0, off.Waiting + sinks.Count, "off: nothing is queued or said");
+
+            var on = new IncomingVoice(engine, () => { var s = new Sink(); lock (sinks) sinks.Add(s); return s; }, () => true);
+            engine.BeginRecording();
+            for (var i = 1; i <= 5; i++) on.Add($"Line {i}.", "en");
+            Equal(3, on.Waiting, "while I am talking only the newest few wait");
+            Equal(2, on.Dropped, "the oldest are dropped, they stay in the subtitles");
+            engine.Cancel();
+            for (var i = 0; i < 100 && on.Spoken < 3; i++) await Task.Delay(50);
+            Equal("Line 3.,Line 4.,Line 5.", string.Join(",", spoken), "then the rest is said in order, once I stop");
+            Check(sinks.All(s => s.Chunks.Count > 0), "through the speakers sink, never the cable's");
+        }
+        finally { LingClient.Spacing = old; }
     }
 
     public static void ParsesMingVoiceStream()
