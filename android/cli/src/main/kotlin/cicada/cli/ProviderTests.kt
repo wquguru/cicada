@@ -44,6 +44,7 @@ object ProviderTests {
         "aiNotesWithoutTheirOwnKeyUseTheTranslationKey" to ::notesSharedKey,
         "aiARefusedNotesKeyLeavesTranslationWorking" to ::notesKeyRefused,
         "aiNotesFallBackToTranslationUntilSet" to ::notesConfig,
+        "aiFinalNotesFromANearbyServiceGetMoreTime" to ::notesNearby,
         "aiNotesWithABadAddressAreNeverSentToTranslation" to ::notesBadAddress,
         "aiACheckTestsNotesApartWithoutFailingTranslation" to ::notesCheck,
         "aiEachServerHasItsOwnStartGate" to ::gatePerServer,
@@ -609,6 +610,15 @@ object ProviderTests {
         val n = fake.sent.size
         try { ling.chat("x", "Notes.", Priority.Notes) } catch (_: LingException) {}
         equal(n, fake.sent.size, "not sent again until settings change")
+    }
+
+    fun notesNearby() {
+        check(AIConfig(Providers.CUSTOM, "http://127.0.0.1:8765/v1/", "mt", "h").notesNearby, "this phone")
+        check(!AIConfig(Providers.CUSTOM, "https://main.example/v1/", "mt", "h").notesNearby, "a cloud service")
+        check(AIConfig(Providers.CUSTOM, "https://main.example/v1/", "mt", "h", notesBase = "http://192.168.1.20:8000/v1/").notesNearby, "notes on the LAN")
+        equal(NotesEngine.LOCAL_FINAL_TIMEOUT, NotesEngine.timeout(true, true), "final, nearby")
+        equal(90.0, NotesEngine.timeout(true, false), "final, cloud")
+        equal(90.0, NotesEngine.timeout(false, true), "live, nearby")
     }
 
     fun notesConfig() {

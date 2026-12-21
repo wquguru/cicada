@@ -164,6 +164,11 @@ class AIConfig:
         return replace(self, text_model=self.notes_model or self.text_model, base=self.notes_base or self.base)
 
     @property
+    def notes_nearby(self) -> bool:
+        b = self.for_notes.base
+        return self.provider.id == "custom" and bool(b) and is_nearby(b)
+
+    @property
     def hear_url(self) -> str | None:
         return self.base if self.hear_base is None else (self.hear_base or None)
 
