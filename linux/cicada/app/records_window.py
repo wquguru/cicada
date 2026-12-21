@@ -736,6 +736,7 @@ class RecordsWindow(Gtk.Window):
         ui.clear(d)
         self._built_key = key
         self._hl_row = None
+        self.share_buttons = []
         if audio != "ready" or self._player_sid != s.id:
             self._unload_player()
         if audio == "ready" and self.player is None:
@@ -834,6 +835,8 @@ class RecordsWindow(Gtk.Window):
         ui.retext(self.title_label, session_store.display_title(s))
         ui.retext(self.pinned_title, session_store.display_title(s))
         ui.retext(self.meta_label, self._meta(s, live))
+        for b in self.share_buttons:
+            b.set_sensitive(share_dialog.can_share(self.app, s))
         self._fill_export_line(s, live)
         self._search_state(s)
         state = self._notes_state(s, live)
@@ -869,10 +872,10 @@ class RecordsWindow(Gtk.Window):
         if live:
             return "live" if self.app.listen.recording else None
         path = self.app.store.audio_path(s.id)
-        if os.path.isfile(path):
-            return "ready" if media.can_play() else None
         if os.path.isfile(aac.partial(path)):
             return None
+        if os.path.isfile(path):
+            return "ready" if media.can_play() else None
         if s.hasAudio:
             return "missing"
         return "none" if s.lines else None
@@ -1007,8 +1010,6 @@ class RecordsWindow(Gtk.Window):
         for i, l in enumerate(s.lines):
             if l.t <= now + 0.2:
                 idx = i
-            else:
-                break
         if idx >= len(self._rows) and getattr(self, "_loader", None) is not None:
             self._more_rows_until(idx + 1)
         row = self._rows[idx][1] if 0 <= idx < len(self._rows) else None
@@ -1834,6 +1835,7 @@ class RecordsWindow(Gtk.Window):
         sid = s.id
         b = ui.button(L("分享…"), lambda: self.share(sid), "outline", "emblem-shared-symbolic")
         b.set_sensitive(share_dialog.can_share(self.app, s))
+        self.share_buttons.append(b)
         return b
 
     def share(self, sid: str) -> None:
@@ -1879,7 +1881,7 @@ class RecordsWindow(Gtk.Window):
     def delete(self, s) -> None:
         if s.id == self.app.store.live:
             return
-        self.commit_delete()
+        self.toasts.dismiss()
         self.pending_delete = s.id
         self.selected = None
         self.fill()
