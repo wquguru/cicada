@@ -180,7 +180,11 @@ final class LingClient: ObservableObject {
     var clones: Bool { usable && provider.clones }
     var hearsAudio: Bool { usable && provider.hearsAudio }
     var transcribes: Bool { usable && config().transcribes }
-    private var noTemplateKwargs: Set<String> = []
+    private var dropped: [String: Set<String>] = [:]
+
+    private func omitted(_ base: URL?, _ model: String) -> Set<String> {
+        dropped["\(Self.server(base))|\(model)"] ?? []
+    }
     @Published private(set) var notesCatalog: [String] = []
 
     init() {
@@ -189,7 +193,7 @@ final class LingClient: ObservableObject {
 
     func reconfigure() {
         settingsGeneration += 1
-        noTemplateKwargs = []
+        dropped = [:]
         recheck?.cancel()
         catalog = []
         listed = nil
@@ -290,7 +294,7 @@ final class LingClient: ObservableObject {
                 var body: [String: Any] = ["model": c.textModel, "messages": [
                     ["role": "system", "content": "Translate the text into Simplified Chinese. Reply with the translation only.\n\nWe will ship the new version on Friday after the design review."],
                     ["role": "user", "content": "Translate."]]]
-                c.shape(&body, maxTokens: 120, templateKwargs: !noTemplateKwargs.contains(Self.server(c.base)))
+                c.shape(&body, maxTokens: 120, omit: omitted(c.base, c.textModel))
                 let asked = Date()
                 let root = try await postChat(body, base: c.base, key: key, timeout: 30)
                 let seconds = Date().timeIntervalSince(asked)
@@ -325,11 +329,10 @@ final class LingClient: ObservableObject {
     }
 
     private func jsonRefused(_ c: AIConfig, key: String) async throws -> Int? {
-        let host = Self.server(c.base)
         var json: [String: Any] = ["model": c.textModel, "response_format": ["type": "json_object"],
                                    "messages": [["role": "system", "content": "Reply with the JSON object {\"ok\": true}."],
                                                 ["role": "user", "content": "Reply."]]]
-        c.shape(&json, maxTokens: 20, templateKwargs: !noTemplateKwargs.contains(host))
+        c.shape(&json, maxTokens: 20, omit: omitted(c.base, c.textModel))
         do { _ = try await postChat(json, base: c.base, key: key, timeout: 30) } catch Failure.http(let code) {
             json["response_format"] = nil
             let plain = try? await postChat(json, base: c.base, key: key, timeout: 30)
@@ -342,11 +345,10 @@ final class LingClient: ObservableObject {
         if config.notesBadAddress { return .fail(.badAddress) }
         let c = config.forNotes
         guard let key = notesKey, let base = c.base else { return .fail(.invalidKey) }
-        let host = Self.server(base)
         var json: [String: Any] = ["model": c.textModel, "response_format": ["type": "json_object"],
                                    "messages": [["role": "system", "content": "Reply with the JSON object {\"ok\": true}."],
                                                 ["role": "user", "content": "Reply."]]]
-        c.shape(&json, maxTokens: 20, templateKwargs: !noTemplateKwargs.contains(host))
+        c.shape(&json, maxTokens: 20, omit: omitted(base, c.textModel))
         let asked = Date()
         let result: AICheck.Notes
         do {
@@ -512,7 +514,6 @@ final class LingClient: ObservableObject {
             if simulate == .rateLimited { rateLimitedAt = Date() }
             throw simulate
         }
-        let host = Self.server(c.base)
         let gate = gate(c.base)
         let generation = settingsGeneration
         let call = CallLabel(provider: c.provider.id.rawValue, model: model ?? c.textModel,
@@ -528,7 +529,7 @@ final class LingClient: ObservableObject {
             ],
             "stream": false,
         ]
-        c.shape(&body, maxTokens: maxTokens, templateKwargs: !noTemplateKwargs.contains(host))
+        c.shape(&body, maxTokens: maxTokens, omit: omitted(c.base, call.model))
         if json { body["response_format"] = ["type": "json_object"] }
         let waits = Self.retryWaits(priority, audio: audio != nil, patient: patient)
         var ticket: Int?
@@ -791,17 +792,26 @@ final class LingClient: ObservableObject {
                           notes: Bool = false) async throws -> [String: Any] {
         do {
             return try await post("chat/completions", body: body, base: base, key: key, timeout: timeout, notes: notes)
-        } catch Failure.http(let code) where (code == 400 || code == 422) && body["chat_template_kwargs"] != nil {
-            var plain = body
-            plain["chat_template_kwargs"] = nil
-            do {
-                let root = try await post("chat/completions", body: plain, base: base, key: key, timeout: timeout, notes: notes)
-                debugLog("ai custom: chat_template_kwargs refused (HTTP \(code)), sent without it from now on")
-                noTemplateKwargs.insert(Self.server(base ?? config().base))
-                return root
-            } catch {
-                throw Failure.http(code)
+        } catch Failure.http(let code) where code == 400 || code == 422 {
+            let present = ["reasoning_effort", "chat_template_kwargs"].filter { body[$0] != nil }
+            var steps: [[String]] = present.map { [$0] }
+            if present.count == 2 { steps.append(present) }
+            guard !steps.isEmpty else { throw Failure.http(code) }
+            var last = Failure.http(code)
+            for step in steps {
+                var plain = body
+                for field in step { plain[field] = nil }
+                do {
+                    let root = try await post("chat/completions", body: plain, base: base, key: key, timeout: timeout, notes: notes)
+                    let id = "\(Self.server(base ?? config().base))|\(body["model"] as? String ?? "")"
+                    dropped[id, default: []].formUnion(step)
+                    debugLog("ai custom: \(step.joined(separator: ", ")) refused (HTTP \(code)), sent without from now on")
+                    return root
+                } catch Failure.http(let next) where next == 400 || next == 422 {
+                    last = Failure.http(next)
+                }
             }
+            throw last
         }
     }
 

@@ -34,6 +34,9 @@ object ProviderTests {
         "aiAThinkingModelIsSeenFromItsReply" to ::thought,
         "aiASlowSentenceIsFlagged" to ::slowSentence,
         "aiAServerThatRefusesTemplateKwargsIsAskedWithout" to ::kwargsRefused,
+        "aiAServerThatRefusesOnlyReasoningEffortKeepsTheTemplate" to ::effortRefused,
+        "aiAServerThatRefusesEitherFieldIsAskedWithoutBoth" to ::eitherRefused,
+        "aiAServerThatAcceptsBothIsAskedOnce" to ::bothAccepted,
         "aiARefusalForSomethingElseKeepsThinkingOff" to ::jsonModeRefused,
         "aiACheckPassesAModelThatAnswersJSONWithoutJSONMode" to ::checkWithoutJSONMode,
         "aiAJSONObjectInPlainTextCountsAsJSON" to ::answersJSON,
@@ -135,9 +138,13 @@ object ProviderTests {
         val b = mutableMapOf<String, Any?>()
         custom.shape(b, 50)
         equal(mapOf("enable_thinking" to false), b["chat_template_kwargs"], "Qwen3 on vLLM / SGLang / llama.cpp: thinking off")
+        equal("none", b["reasoning_effort"], "Ollama: thinking off")
         val plain = mutableMapOf<String, Any?>()
-        custom.shape(plain, 50, templateKwargs = false)
-        check("chat_template_kwargs" !in plain, "left out for a server that refused it")
+        custom.shape(plain, 50, omit = setOf("chat_template_kwargs", "reasoning_effort"))
+        check("chat_template_kwargs" !in plain && "reasoning_effort" !in plain, "left out for a server that refused it")
+        val half = mutableMapOf<String, Any?>()
+        custom.shape(half, 50, omit = setOf("reasoning_effort"))
+        check("chat_template_kwargs" in half && "reasoning_effort" !in half, "only the refused field is left out")
         for (id in listOf("ling", "zenmux", "openrouter")) {
             val o = mutableMapOf<String, Any?>()
             AppSettings(aiProvider = id).aiConfig().shape(o, 50)
@@ -177,19 +184,61 @@ object ProviderTests {
         val fake = Fake({ _, b -> if ("chat_template_kwargs" in b) Transport.Response(422, "{}") else reply("好") })
         val ling = client(fake, s, key = null)
         equal("好", ling.chat("c", "i", Priority.Translate), "answered without it")
-        equal(2, fake.sent.size, "asked twice")
-        check("chat_template_kwargs" in fake.sent[0].second && "chat_template_kwargs" !in fake.sent[1].second, "the retry leaves it out")
+        equal(3, fake.sent.size, "asked three times")
+        check("chat_template_kwargs" in fake.sent[0].second && "chat_template_kwargs" in fake.sent[1].second && "chat_template_kwargs" !in fake.sent[2].second, "the retry leaves it out")
         ling.chat("c", "i", Priority.Translate)
-        equal(3, fake.sent.size, "not sent again")
+        equal(4, fake.sent.size, "not sent again")
+        check("chat_template_kwargs" !in fake.sent[3].second && "reasoning_effort" in fake.sent[3].second, "only the refused field stays out")
         ling.keyChanged()
         ling.chat("c", "i", Priority.Translate)
-        check("chat_template_kwargs" in fake.sent[3].second, "back after settings change")
+        check("chat_template_kwargs" in fake.sent[4].second, "back after settings change")
         val deaf = Fake({ _, _ -> Transport.Response(400, "{}") })
         val other = client(deaf, s, key = null)
         try { other.chat("c", "i", Priority.Translate); throw AssertionError("accepted") } catch (e: LingException) { equal(400, e.status, "the refusal") }
         try { other.chat("c", "i", Priority.Translate) } catch (_: LingException) {}
-        equal(4, deaf.sent.size, "each call tried both ways")
-        check("chat_template_kwargs" in deaf.sent[2].second, "still sent")
+        equal(8, deaf.sent.size, "each call tried every way")
+        check("chat_template_kwargs" in deaf.sent[4].second, "still sent")
+        val lastWins = Fake({ _, b -> Transport.Response(if ("chat_template_kwargs" in b || "reasoning_effort" in b) 400 else 422, "{}") })
+        try { client(lastWins, s, key = null).chat("c", "i", Priority.Translate); throw AssertionError("accepted") } catch (e: LingException) { equal(422, e.status, "the last step's refusal") }
+    }
+
+    private fun customSettings(model: String = "m") =
+        AppSettings(aiProvider = "custom", aiCustomBase = "http://192.168.1.20:8000/v1", aiModels = mutableMapOf("custom" to model))
+
+    fun effortRefused() {
+        val s = customSettings()
+        val fake = Fake({ _, b -> if ("reasoning_effort" in b) Transport.Response(400, "{}") else reply("好") })
+        val ling = client(fake, s, key = null)
+        equal("好", ling.chat("c", "i", Priority.Translate), "answered")
+        equal(2, fake.sent.size, "asked twice")
+        check("chat_template_kwargs" in fake.sent[1].second && "reasoning_effort" !in fake.sent[1].second, "the retry keeps the template")
+        ling.chat("c", "i", Priority.Translate)
+        equal(3, fake.sent.size, "not asked again")
+        check("chat_template_kwargs" in fake.sent[2].second && "reasoning_effort" !in fake.sent[2].second, "remembered")
+        s.aiModels["custom"] = "other"
+        ling.chat("c", "i", Priority.Translate)
+        check("chat_template_kwargs" in fake.sent[3].second && "reasoning_effort" in fake.sent[3].second, "another model on the same host sends both")
+    }
+
+    fun eitherRefused() {
+        for (field in listOf("reasoning_effort", "chat_template_kwargs")) {
+            val other = if (field == "reasoning_effort") "chat_template_kwargs" else "reasoning_effort"
+            val fake = Fake({ _, b -> if ("reasoning_effort" in b || "chat_template_kwargs" in b) Transport.Response(422, "{}") else reply("好") })
+            val ling = client(fake, customSettings(), key = null)
+            equal("好", ling.chat("c", "i", Priority.Translate), "answered without both ($field, $other)")
+            equal(4, fake.sent.size, "one field, the other, both")
+            ling.chat("c", "i", Priority.Translate)
+            equal(5, fake.sent.size, "both remembered")
+            check("reasoning_effort" !in fake.sent[4].second && "chat_template_kwargs" !in fake.sent[4].second, "neither sent")
+        }
+    }
+
+    fun bothAccepted() {
+        val fake = Fake({ _, _ -> reply("好") })
+        val ling = client(fake, customSettings(), key = null)
+        ling.chat("c", "i", Priority.Translate)
+        equal(1, fake.sent.size, "one request")
+        check("reasoning_effort" in fake.sent[0].second && "chat_template_kwargs" in fake.sent[0].second, "both sent")
     }
 
     fun jsonModeRefused() {
@@ -704,8 +753,8 @@ object ProviderTests {
         two.chat("x", "Notes.", Priority.Notes)
         two.chat("y", "Translate.", Priority.Translate)
         val notes = kw.sent.filter { "notes.example" in it.first }
-        equal(3, notes.size, "refused, asked without, then left out")
-        check("chat_template_kwargs" !in notes[2].second, "left out at the notes' server")
+        equal(4, notes.size, "refused, still refused without reasoning_effort, asked without, then left out")
+        check("chat_template_kwargs" !in notes[3].second && "reasoning_effort" in notes[3].second, "only the refused field left out at the notes' server")
         check("chat_template_kwargs" in kw.sent.last().second, "translation's server still gets it")
     }
 }

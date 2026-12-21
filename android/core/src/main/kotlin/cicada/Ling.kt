@@ -198,7 +198,7 @@ class LingClient(
     @Volatile var simulateCheck: AICheck.Reason? = null
     @Volatile var simulateBalance: Double? = null
     private val checkLock = Any()
-    @Volatile private var noTemplateKwargs: Set<String> = emptySet()
+    @Volatile private var dropped: Map<String, Set<String>> = emptyMap()
     @Volatile var notesCatalog: List<String> = emptyList(); private set
     private val listeners = mutableListOf<() -> Unit>()
 
@@ -240,6 +240,9 @@ class LingClient(
     val hearHost: String get() = config().let { c -> if (c.hearsElsewhere) host(c.hearBase) else serviceHost }
     val hearName: String get() = if (provider.id == "custom") hearHost.ifEmpty { provider.name } else provider.name
 
+    private fun droppedKey(url: String?, model: String) = "${host(url)}|$model"
+    private fun omitted(base: String?, model: String): Set<String> = dropped[droppedKey(base, model)] ?: emptySet()
+
     private fun host(base: String?) = base?.let { try { java.net.URI(it).host } catch (_: Exception) { null } } ?: ""
 
     fun checkMessage(): String? = config().let {
@@ -268,7 +271,7 @@ class LingClient(
     fun keyChanged() {
         key.reload()
         notesKeys.reload()
-        noTemplateKwargs = emptySet()
+        dropped = emptyMap()
         notesCatalog = emptyList()
         keyState = if (currentKey() == null) KeyState.None else KeyState.Unchecked
         synchronized(checkLock) { aiCheck = AICheck() }
@@ -387,7 +390,7 @@ class LingClient(
         val url = base + "chat/completions"
         val json = linkedMapOf<String, Any?>("model" to c.textModel, "messages" to listOf(
             mapOf("role" to "system", "content" to "Reply with the JSON object {\"ok\": true}."), mapOf("role" to "user", "content" to "Reply.")))
-        c.shape(json, 20, templateKwargs = host(base) !in noTemplateKwargs)
+        c.shape(json, 20, omit = omitted(base, c.textModel))
         json["response_format"] = mapOf("type" to "json_object")
         val started = System.nanoTime()
         fun seconds() = (System.nanoTime() - started) / 1e9
@@ -561,7 +564,7 @@ class LingClient(
             "messages" to listOf(mapOf("role" to "system", "content" to content), mapOf("role" to "user", "content" to user)),
             "stream" to false,
         )
-        c.shape(body, maxTokens, templateKwargs = host(base) !in noTemplateKwargs)
+        c.shape(body, maxTokens, omit = omitted(base, m))
         if (json) body["response_format"] = mapOf("type" to "json_object")
 
         val waits = retryWaits(priority, audio != null, patient)
@@ -696,14 +699,28 @@ class LingClient(
     private fun postChat(url: String, body: Map<String, Any?>, k: String, timeout: Double, notes: Boolean = false): Map<String, Any?> {
         try {
             return post(url, Json.write(body, pretty = false), k, timeout, notes)
-        } catch (e: LingException) {
-            if (e.kind != LingException.Kind.Http || e.status !in listOf(400, 422) || "chat_template_kwargs" !in body) throw e
-            val plain = LinkedHashMap(body).apply { remove("chat_template_kwargs") }
-            val root = try { post(url, Json.write(plain, pretty = false), k, timeout, notes) } catch (_: LingException) { throw e }
-            val h = host(url)
-            if (h !in noTemplateKwargs) Log.d("ai custom: chat_template_kwargs refused by $h (HTTP ${e.status}), sent without it from now on")
-            noTemplateKwargs = noTemplateKwargs + h
-            return root
+        } catch (first: LingException) {
+            val fields = listOf("reasoning_effort", "chat_template_kwargs").filter { it in body }
+            if (first.kind != LingException.Kind.Http || first.status !in listOf(400, 422) || fields.isEmpty()) throw first
+            val steps = LinkedHashSet<Set<String>>()
+            for (f in fields) steps.add(setOf(f))
+            steps.add(fields.toSet())
+            var last = first
+            for (step in steps) {
+                val plain = LinkedHashMap(body).apply { step.forEach { remove(it) } }
+                try {
+                    val root = post(url, Json.write(plain, pretty = false), k, timeout, notes)
+                    val key = droppedKey(url, body["model"] as? String ?: "")
+                    val known = dropped[key] ?: emptySet()
+                    if (!known.containsAll(step)) Log.d("ai custom: ${step.joinToString(", ")} refused by $key (HTTP ${first.status}), sent without it from now on")
+                    dropped = dropped + (key to (known + step))
+                    return root
+                } catch (e: LingException) {
+                    if (e.kind != LingException.Kind.Http || e.status !in listOf(400, 422)) throw e
+                    last = e
+                }
+            }
+            throw last
         }
     }
 

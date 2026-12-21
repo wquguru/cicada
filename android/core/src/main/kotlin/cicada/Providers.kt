@@ -167,12 +167,15 @@ class AIConfig(
 
     val hearsElsewhere get() = hearBase != base
 
-    fun shape(body: MutableMap<String, Any?>, maxTokens: Int, templateKwargs: Boolean = true) {
+    fun shape(body: MutableMap<String, Any?>, maxTokens: Int, omit: Set<String> = emptySet()) {
         body["max_tokens"] = maxTokens
         body["temperature"] = 0.2
         if (isLing) body["thinking"] = mapOf("type" to "disabled")
         else if (provider.id == "openrouter" || provider.id == "zenmux") body["reasoning"] = mapOf("enabled" to false)
-        else if (provider.id == "custom" && templateKwargs) body["chat_template_kwargs"] = mapOf("enable_thinking" to false)
+        else if (provider.id == "custom") {
+            if ("chat_template_kwargs" !in omit) body["chat_template_kwargs"] = mapOf("enable_thinking" to false)
+            if ("reasoning_effort" !in omit) body["reasoning_effort"] = "none"
+        }
     }
 
     companion object {

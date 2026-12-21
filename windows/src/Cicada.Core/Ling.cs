@@ -189,12 +189,14 @@ public sealed class LingClient
     public bool Speaks => Usable && Config.HasVoices;
     public bool Clones => Speaks && Config.Provider.Clones;
     public bool CanHear => Usable && Hears != false && Config.HearModel.Length > 0;
-    readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> noTemplateKwargs = new();
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Immutable.ImmutableHashSet<string>> dropped = new();
+
+    IReadOnlySet<string>? Dropped(string b, string? model) => dropped.TryGetValue($"{b}|{model}", out var set) ? set : null;
 
     public void KeyChanged()
     {
         key.Reload();
-        noTemplateKwargs.Clear();
+        dropped.Clear();
         Interlocked.Increment(ref generation);
         lock (healthGate) health = new AICheck();
         KeyState = CurrentKey() is null ? KeyState.None : KeyState.Unchecked;
@@ -464,7 +466,7 @@ public sealed class LingClient
                 new JsonObject { ["role"] = "user", ["content"] = "Reply." }),
             ["stream"] = false,
         };
-        c.Shape(body, 20, templateKwargs: !noTemplateKwargs.ContainsKey(b));
+        c.Shape(body, 20, Dropped(b, c.TextModel));
         body["response_format"] = new JsonObject { ["type"] = "json_object" };
         var asked = DateTime.UtcNow;
         AICheck.State result;
@@ -524,7 +526,7 @@ public sealed class LingClient
                 new JsonObject { ["role"] = "user", ["content"] = user }),
             ["stream"] = false,
         };
-        c.Shape(body, maxTokens, templateKwargs: !noTemplateKwargs.ContainsKey(b));
+        c.Shape(body, maxTokens, Dropped(b, model));
         if (json) body["response_format"] = new JsonObject { ["type"] = "json_object" };
         var url = new Uri(new Uri(b), "chat/completions");
 
@@ -750,16 +752,32 @@ public sealed class LingClient
     async Task<JsonNode> PostChat(Uri url, JsonObject body, string b, string k, double timeout, CancellationToken cancel)
     {
         try { return await Post(url, body.ToJsonString(), k, timeout, cancel); }
-        catch (LingException e) when (e.Failure == LingException.Kind.Http && e.Status is 400 or 422 && body.ContainsKey("chat_template_kwargs"))
+        catch (LingException first) when (first.Failure == LingException.Kind.Http && first.Status is 400 or 422
+            && (body.ContainsKey("chat_template_kwargs") || body.ContainsKey("reasoning_effort")))
         {
-            var plain = (JsonObject)body.DeepClone();
-            plain.Remove("chat_template_kwargs");
-            JsonNode root;
-            try { root = await Post(url, plain.ToJsonString(), k, timeout, cancel); }
-            catch (LingException) { throw e; }
-            Log.Debug($"ai custom: chat_template_kwargs refused (HTTP {e.Status}), sent without it from now on");
-            noTemplateKwargs[b] = true;
-            return root;
+            var present = new[] { "reasoning_effort", "chat_template_kwargs" }.Where(body.ContainsKey).ToArray();
+            var steps = new List<string[]>();
+            foreach (var step in new[] { new[] { "reasoning_effort" }, new[] { "chat_template_kwargs" }, new[] { "reasoning_effort", "chat_template_kwargs" } })
+            {
+                var effective = step.Where(present.Contains).ToArray();
+                if (effective.Length == 0 || steps.Any(s => s.Length == effective.Length && s.All(effective.Contains))) continue;
+                steps.Add(effective);
+            }
+            var last = first;
+            foreach (var step in steps)
+            {
+                var plain = (JsonObject)body.DeepClone();
+                foreach (var f in step) plain.Remove(f);
+                JsonNode root;
+                try { root = await Post(url, plain.ToJsonString(), k, timeout, cancel); }
+                catch (LingException e) when (e.Failure == LingException.Kind.Http && e.Status is 400 or 422) { last = e; continue; }
+                var key = $"{b}|{Str(body["model"])}";
+                dropped.AddOrUpdate(key, _ => System.Collections.Immutable.ImmutableHashSet.CreateRange(step),
+                    (_, old) => old.Union(step));
+                Log.Debug($"ai custom: {string.Join(" and ", step)} refused (HTTP {first.Status}), sent without it from now on");
+                return root;
+            }
+            throw last;
         }
     }
 

@@ -78,6 +78,7 @@ class AIKey:
 
 
 SPEAK, TRANSLATE, NOTES = 0, 1, 2
+THINKING_FIELDS = ("chat_template_kwargs", "reasoning_effort")
 PRIORITY_NAMES = {SPEAK: "speak", TRANSLATE: "translate", NOTES: "notes"}
 
 NONE, UNCHECKED, CHECKING, OK, INVALID, UNREACHABLE = "none", "unchecked", "checking", "ok", "invalid", "unreachable"
@@ -242,7 +243,7 @@ class LingClient:
         self._check_lock = threading.Lock()
         self._check_seq = 0
         self._checking = 0
-        self._plain_bases: set = set()
+        self._dropped: dict = {}
 
     def on_change(self, listener) -> None:
         self._listeners.append(listener)
@@ -338,7 +339,7 @@ class LingClient:
             self.check_result = aicheck.AICheck()
         self.key_state = NONE if self.current_key() is None else UNCHECKED
         self.last_voice = None
-        self._plain_bases = set()
+        self._dropped = {}
         self.text_catalog, self.hear_catalog, self.notes_catalog = [], [], []
         self._listed = (None, None)
         self._changed()
@@ -460,7 +461,7 @@ class LingClient:
                 "messages": [{"role": "system", "content": "Reply with the JSON object {\"ok\": true}."},
                              {"role": "user", "content": "Reply."}],
                 "stream": False}
-        c.shape(body, 20, template_kwargs=c.base not in self._plain_bases)
+        c.shape(body, 20, omit=self.dropped(c.base, c.text_model))
         body["response_format"] = {"type": "json_object"}
         asked = time.monotonic()
         try:
@@ -674,7 +675,7 @@ class LingClient:
         body = {"model": model,
                 "messages": [{"role": "system", "content": content}, {"role": "user", "content": user}],
                 "stream": False}
-        c.shape(body, max_tokens, template_kwargs=base not in self._plain_bases)
+        c.shape(body, max_tokens, omit=self.dropped(base, model))
         if json:
             body["response_format"] = {"type": "json_object"}
         waits = retry_waits(priority, audio is not None, patient)
@@ -807,13 +808,34 @@ class LingClient:
         try:
             return self._post(base + "chat/completions", jsonfmt.write(body, pretty=False), k, timeout, notes)
         except LingError as e:
-            if not (e.kind == LingError.HTTP and e.status in (400, 422) and "chat_template_kwargs" in body):
-                raise
-            plain = {kk: v for kk, v in body.items() if kk != "chat_template_kwargs"}
-            root = self._post(base + "chat/completions", jsonfmt.write(plain, pretty=False), k, timeout, notes)
-            Log.d("ai custom: chat_template_kwargs refused (HTTP %d), sent without it from now on" % e.status)
-            self._plain_bases.add(base)
+            first = e
+        fields = [f for f in THINKING_FIELDS if f in body]
+        if not (first.kind == LingError.HTTP and first.status in (400, 422) and fields):
+            raise first
+        steps = [frozenset(["reasoning_effort"]) & set(fields), frozenset(["chat_template_kwargs"]) & set(fields),
+                 frozenset(fields)]
+        tried = []
+        last = first
+        for drop in steps:
+            if not drop or drop in tried:
+                continue
+            tried.append(drop)
+            plain = {kk: v for kk, v in body.items() if kk not in drop}
+            try:
+                root = self._post(base + "chat/completions", jsonfmt.write(plain, pretty=False), k, timeout, notes)
+            except LingError as e:
+                if not (e.kind == LingError.HTTP and e.status in (400, 422)):
+                    raise
+                last = e
+                continue
+            Log.d("ai custom: %s refused (HTTP %d), sent without from now on" % (", ".join(sorted(drop)), first.status))
+            key = "%s|%s" % (base, body.get("model"))
+            self._dropped[key] = self._dropped.get(key, frozenset()) | drop
             return root
+        raise last
+
+    def dropped(self, base: str, model: str) -> frozenset:
+        return self._dropped.get("%s|%s" % (base, model), frozenset())
 
     def _post(self, url: str, payload: str, k: str, timeout: float, notes: bool = False) -> dict:
         try:
