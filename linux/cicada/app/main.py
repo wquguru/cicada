@@ -79,9 +79,9 @@ class Controller:
         self.translator.fix_context = self.fixes.context
         self.translator.on_fixes = self.fixes.received
         from ..core.speak import SpeakEngine
-        from .room import TALK_MIC, TALK_SINK, EchoCanceller, Player, VirtualMic
+        from .room import TALK_MIC, TALK_SINK, TALK_STATE, EchoCanceller, Player, VirtualMic
         self.room = VirtualMic()
-        self.talk_echo = EchoCanceller(TALK_SINK, TALK_MIC, "talk-sink", agc_off=True)
+        self.talk_echo = EchoCanceller(TALK_SINK, TALK_MIC, TALK_STATE, agc_off=True)
         self._talk_echo_lock = threading.Lock()
         self.echo = EchoCanceller()
         self.room_echo_cancel = False
@@ -214,7 +214,7 @@ class Controller:
                 if self.room.create():
                     self._make_talk_echo()
             else:
-                self.room.leftovers()
+                self.room.remove()
             if speak:
                 GLib.idle_add(lambda: self.toggle_speaking() and False)
         threading.Thread(target=prepare, daemon=True).start()
@@ -797,7 +797,7 @@ class Controller:
         return max(0, int(round(p.deadline - time.time())))
 
     def set_speak_enabled(self, on: bool) -> bool:
-        if on and not self.room.on:
+        if on and not self.room.ready():
             if not self.room.create():
                 return False
             self._make_talk_echo()
@@ -832,7 +832,7 @@ class Controller:
             self.speak.problem = L("这个服务不能出声音")
             self.changed()
             return
-        if not self.settings.speakEnabled or not self.room.on:
+        if not self.settings.speakEnabled or not self.room.ready():
             if not self.set_speak_enabled(True):
                 self.speak.problem = L("没能建好知了麦克风")
                 self.changed()
