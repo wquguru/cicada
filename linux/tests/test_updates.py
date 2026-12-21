@@ -5,6 +5,8 @@ import http.server
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -12,12 +14,18 @@ import threading
 import time
 import unittest
 import urllib.error
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cicada.core import updates  # noqa: E402
-from cicada.core.strings import LF  # noqa: E402
+from cicada.core.strings import L, LF  # noqa: E402
 from cicada.core.support import Paths  # noqa: E402
+
+try:
+    from gi.repository import GLib
+except ImportError:
+    GLib = None
 
 NOW = 1_000_000.0
 
@@ -173,6 +181,86 @@ class Install(unittest.TestCase):
     def test_only_an_installed_copy_updates_in_place(self):
         self.assertIsNone(updates.install_root(), "a checkout is not ~/.local/lib/cicada")
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes anywhere")
+    def test_a_log_another_account_left_in_the_temp_folder_doesnt_stop_the_install(self):
+        home, tmp, data = (os.path.join(self.dir, n) for n in ("user", "tmp", "data"))
+        os.makedirs(tmp)
+        theirs = os.path.join(tmp, "cicada-update.log")
+        open(theirs, "w").close()
+        os.chmod(theirs, 0o444)
+        tree = os.path.join(self.dir, "work", "cicada-linux")
+        os.makedirs(tree)
+        with open(os.path.join(tree, "install.sh"), "w") as f:
+            f.write('touch "$HOME/installed"\n')
+        launcher = os.path.join(home, ".local", "lib", "cicada", "bin", "cicada")
+        os.makedirs(os.path.dirname(launcher))
+        with open(launcher, "w") as f:
+            f.write('#!/bin/sh\ntouch "$HOME/reopened"\n')
+        os.chmod(launcher, 0o755)
+        code = "import sys; sys.path.insert(0, %r); from cicada.core import updates; updates.hand_over(%r, '9.0.0', [])" % (
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), tree)
+        subprocess.run([sys.executable, "-c", code], check=True,
+                       env=dict(os.environ, HOME=home, TMPDIR=tmp, CICADA_HOME=data))
+        deadline = time.time() + 10
+        while not os.path.exists(os.path.join(home, "reopened")) and time.time() < deadline:
+            time.sleep(0.05)
+        with open(os.path.join(data, "update-result")) as f:
+            self.assertEqual("ok 9.0.0", f.read().strip())
+        self.assertTrue(os.path.exists(os.path.join(home, "installed")))
+
+
+class InstallScript(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.home = os.path.join(self.dir, "home")
+        self.lib = os.path.join(self.home, ".local", "lib", "cicada")
+        stubs = os.path.join(self.dir, "stubs")
+        os.makedirs(stubs)
+        with open(os.path.join(stubs, "python3"), "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(stubs, "python3"), 0o755)
+        self.env = dict(os.environ, HOME=self.home, PATH=stubs + os.pathsep + os.environ.get("PATH", ""))
+
+    def tree(self, version: str) -> str:
+        src = os.path.join(self.dir, "cicada-linux-" + version)
+        for path, text in {"VERSION": version + "\n", "bin/cicada": "#!/bin/sh\n", "cicada/__init__.py": "",
+                           "lproj/en.lproj/Localizable.strings": "", "models/voiceprint.bin": version,
+                           "cicada.svg": "<svg/>", "com.wquguru.cicada.desktop": "Exec=@BIN@\n"}.items():
+            os.makedirs(os.path.dirname(os.path.join(src, path)), exist_ok=True)
+            with open(os.path.join(src, path), "w") as f:
+                f.write(text)
+        shutil.copy(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging", "install.sh"), src)
+        return src
+
+    def install(self, src: str) -> int:
+        return subprocess.run(["sh", os.path.join(src, "install.sh")], env=self.env, capture_output=True).returncode
+
+    def installed(self) -> str | None:
+        try:
+            with open(os.path.join(self.lib, "VERSION")) as f:
+                return f.read().strip()
+        except OSError:
+            return None
+
+    def test_a_new_version_replaces_the_installed_one(self):
+        self.assertEqual(0, self.install(self.tree("1.0.0")))
+        self.assertEqual(0, self.install(self.tree("1.1.0")))
+        self.assertEqual("1.1.0", self.installed())
+        with open(os.path.join(self.lib, "models", "voiceprint.bin")) as f:
+            self.assertEqual("1.1.0", f.read())
+        self.assertEqual(["cicada"], os.listdir(os.path.dirname(self.lib)))
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads anything")
+    def test_a_copy_that_fails_partway_keeps_the_installed_version(self):
+        self.assertEqual(0, self.install(self.tree("1.0.0")))
+        src = self.tree("1.1.0")
+        os.chmod(os.path.join(src, "models", "voiceprint.bin"), 0)
+        self.assertNotEqual(0, self.install(src))
+        self.assertEqual("1.0.0", self.installed())
+        self.assertTrue(os.access(os.path.join(self.lib, "bin", "cicada"), os.R_OK))
+        self.assertEqual(["cicada"], os.listdir(os.path.dirname(self.lib)))
+
 
 class Notify(unittest.TestCase):
     def setUp(self):
@@ -194,6 +282,66 @@ class Notify(unittest.TestCase):
         updates._remember(NOW + 1)
         self.assertEqual(updates.notified(), "1.1.0")
         self.assertEqual(updates.last_checked(), NOW + 1)
+
+
+@unittest.skipIf(GLib is None, "needs PyGObject")
+class Checking(unittest.TestCase):
+    def setUp(self):
+        from cicada.app import updater
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        Paths.home_override = os.path.join(self.dir, "home")
+        self.addCleanup(setattr, Paths, "home_override", None)
+        self.answers, self.gate, self.timers = [], threading.Event(), []
+        self.gate.set()
+
+        def check(_current):
+            self.gate.wait(5)
+            ok, u = self.answers.pop(0)
+            if ok:
+                updates._remember(time.time())
+            return ok, u
+        self.addCleanup(setattr, updates, "check", updates.check)
+        updates.check = check
+        self.addCleanup(setattr, GLib, "timeout_add_seconds", GLib.timeout_add_seconds)
+        GLib.timeout_add_seconds = lambda seconds, fn: self.timers.append(fn)
+        nothing = lambda *_: None  # noqa: E731
+        self.u = updater.Updates(SimpleNamespace(
+            changed=nothing, listen=SimpleNamespace(listening=False), speak=SimpleNamespace(active=False),
+            application=SimpleNamespace(withdraw_notification=nothing, send_notification=nothing)))
+        self.addCleanup(self.settle)
+        self.addCleanup(self.gate.set)
+
+    def settle(self):
+        deadline = time.time() + 5
+        while self.u._inflight and time.time() < deadline:
+            GLib.MainContext.default().iteration(False)
+            time.sleep(0.005)
+        while GLib.MainContext.default().iteration(False):
+            pass
+
+    def test_a_failed_click_goes_back_to_the_last_check_time(self):
+        self.answers = [(False, None), (True, None)]
+        self.u.check_now()
+        self.settle()
+        self.assertEqual(L("连不上 GitHub，请稍后再试"), self.u.detail())
+        self.u._run_check(manual=False)
+        self.settle()
+        for fn in self.timers:
+            fn()
+        when = time.strftime("%H:%M", time.localtime(updates.last_checked()))
+        self.assertEqual(LF("上次检查 %@", when), self.u.detail())
+
+    def test_a_click_while_an_automatic_check_runs_gets_its_answer(self):
+        self.gate.clear()
+        self.answers = [(True, None)]
+        self.u.started = True
+        self.u.menu_opened()
+        self.u.check_now()
+        self.assertEqual(L("正在检查…"), self.u.detail())
+        self.gate.set()
+        self.settle()
+        self.assertEqual(L("已是最新版本"), self.u.detail())
 
 
 class _Flaky(http.server.BaseHTTPRequestHandler):
