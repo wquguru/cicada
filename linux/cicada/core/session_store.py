@@ -398,7 +398,7 @@ def notes_markdown(n) -> str:
     return "".join(b)
 
 
-def markdown(s: Session, voices: bool = False) -> str:
+def markdown(s: Session, voices: bool = False, original_only: bool = False) -> str:
     nums = speakers.numbers(s.lines) if voices else {}
     shown = speakers.names(s) if nums else {}
     out = ["# %s\n\n%s\n\n" % (display_title(s), header(s))]
@@ -408,7 +408,7 @@ def markdown(s: Session, voices: bool = False) -> str:
     for l in s.lines:
         who = (" " + speakers.speaker_name(l, nums, shown)) if speakers.says_who(s, nums) else ""
         out.append("**[%s]%s**  \n%s\n" % (clock(l.t), who, l.shown))
-        if l.dst and l.dst != l.shown:
+        if not original_only and l.dst and l.dst != l.shown:
             out.append("> %s\n" % l.dst)
         out.append("\n")
     return "".join(out)

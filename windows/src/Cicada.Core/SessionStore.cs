@@ -223,7 +223,7 @@ public sealed class SessionStore
 
     // MARK: Export
 
-    public static string Markdown(Session s)
+    public static string Markdown(Session s, bool originalOnly = false)
     {
         var b = new StringBuilder();
         b.AppendLine($"# {DisplayTitle(s)}").AppendLine();
@@ -236,7 +236,7 @@ public sealed class SessionStore
         {
             var who = l.Speaker == "me" ? Strings.L("你 · 同传") : numbers.TryGetValue(l.Id, out var num) ? names.GetValueOrDefault(num) ?? Strings.LF("说话人 %lld", num) : null;
             b.AppendLine($"**{Languages.Clock(l.T)}**{(who is null ? "" : $" {who}：")} {l.Shown}  ");
-            if (!string.IsNullOrEmpty(l.Dst) && l.Dst != l.Src && l.Dst != l.Shown) b.AppendLine($"{l.Dst}");
+            if (!originalOnly && !string.IsNullOrEmpty(l.Dst) && l.Dst != l.Src && l.Dst != l.Shown) b.AppendLine($"{l.Dst}");
             b.AppendLine();
         }
         return b.ToString();

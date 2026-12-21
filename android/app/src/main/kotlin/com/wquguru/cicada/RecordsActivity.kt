@@ -738,7 +738,8 @@ class RecordActivity : Activity() {
             act(R.drawable.i_clipboard, L("复制为 Markdown")) { copy(s) },
             act(R.drawable.i_doc, L("导出 Markdown…")) { export(s, "md") },
             act(R.drawable.i_doc, L("导出 Word…")) { export(s, "docx") },
-            act(R.drawable.i_captions, L("导出字幕 SRT…"), L("配回原视频用")) { export(s, "srt") })
+            act(R.drawable.i_captions, L("导出字幕 SRT…"), L("配回原视频用")) { export(s, "srt") },
+            ui.switchRow(L("只导出原文"), null, cicada.settings.exportOriginalOnly) { cicada.settings.exportOriginalOnly = it; cicada.saveSettings() })
         box.addView(View(this).apply { setBackgroundColor(Palette.divider) }, LinearLayout.LayoutParams(-1, 1).apply { setMargins(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8)) })
         val live = cicada.listen.listening && cicada.listen.sessionId == s.id
         if (s.lines.isNotEmpty() && !live && !cicada.notes.settling(s.id) && cicada.ling.hasKey) {
@@ -754,12 +755,12 @@ class RecordActivity : Activity() {
     private fun share(s: Session) {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_SUBJECT, SessionStore.displayTitle(s))
-            .putExtra(Intent.EXTRA_TEXT, TranscriptExport.markdown(s))
+            .putExtra(Intent.EXTRA_TEXT, TranscriptExport.markdown(s, cicada.settings.exportOriginalOnly))
         startActivity(Intent.createChooser(send, L("分享")))
     }
 
     private fun copy(s: Session) {
-        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText(SessionStore.displayTitle(s), TranscriptExport.markdown(s)))
+        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText(SessionStore.displayTitle(s), TranscriptExport.markdown(s, cicada.settings.exportOriginalOnly)))
         if (android.os.Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(this, L("已复制"), android.widget.Toast.LENGTH_SHORT).show()
     }
 
@@ -777,7 +778,8 @@ class RecordActivity : Activity() {
         val uri = data?.data ?: return
         val s = cicada.store.get(id) ?: return
         if (requestCode == 7 && resultCode == RESULT_OK) {
-            val bytes = when (exportKind) { "docx" -> TranscriptExport.docx(s); "srt" -> TranscriptExport.srt(s).toByteArray(); else -> TranscriptExport.markdown(s).toByteArray() }
+            val only = cicada.settings.exportOriginalOnly
+            val bytes = when (exportKind) { "docx" -> TranscriptExport.docx(s, only); "srt" -> TranscriptExport.srt(s, only).toByteArray(); else -> TranscriptExport.markdown(s, only).toByteArray() }
             try { contentResolver.openOutputStream(uri)?.use { it.write(bytes) }; Log.d("export: $exportKind ${bytes.size} bytes") }
             catch (e: Exception) { Log.d("export failed ${e.javaClass.simpleName}") }
         }
