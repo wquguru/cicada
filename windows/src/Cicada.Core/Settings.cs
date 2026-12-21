@@ -25,6 +25,8 @@ public sealed class AppSettings
     [JsonIgnore] public bool ListensToRoom => Listens == ListenSource.Room;
     [JsonIgnore] public bool HearsBoth => Listens == ListenSource.Both;
     [JsonPropertyName("view")] public string View { get; set; } = "notes";
+    [JsonPropertyName("subtitles")] public string Subtitles { get; set; } = SubtitleMode.Both;
+    [JsonIgnore] public bool TranslationOff => Subtitles == SubtitleMode.Original;
     [JsonPropertyName("trayHintShown")] public bool TrayHintShown { get; set; }
     [JsonPropertyName("showInCapture")] public bool ShowInCapture { get; set; }
     [JsonPropertyName("onboarded")] public bool Onboarded { get; set; }

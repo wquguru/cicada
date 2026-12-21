@@ -1492,6 +1492,54 @@ static class Tests
         finally { LingClient.Spacing = old; }
     }
 
+    public static void ChecksSubtitleModes()
+    {
+        Equal(("EN", "中"), SubtitleMode.Displayed("EN", "中", "both"), "both shows the two");
+        Equal(("", "EN"), SubtitleMode.Displayed("EN", null, "both"), "both without a translation yet");
+        Equal(("", "中"), SubtitleMode.Displayed("EN", "中", "translation"), "translation only");
+        Equal(("", "EN"), SubtitleMode.Displayed("EN", null, "translation"), "translation not here yet shows the original");
+        Equal(("", "EN"), SubtitleMode.Displayed("EN", "", "translation"), "empty translation shows the original");
+        Equal(("", "EN"), SubtitleMode.Displayed("EN", "中", "original"), "original only");
+        Equal("both", new AppSettings().Subtitles, "both by default");
+        Equal("both", Json.Read<AppSettings>("{}")!.Subtitles, "both when missing");
+        Equal("original", Json.Read<AppSettings>(Json.Write(new AppSettings { Subtitles = "original" }))!.Subtitles, "saved");
+        Check(Json.Write(new AppSettings { Subtitles = "original" }).Contains("\"subtitles\":"), "key is subtitles");
+        Check(new AppSettings { Subtitles = "original" }.TranslationOff, "original turns translation off");
+        Check(!new AppSettings { Subtitles = "translation" }.TranslationOff, "translation keeps it on");
+    }
+
+    public static async Task ChecksOriginalModeKeepsNoTranslation()
+    {
+        var fake = new Fake(body => body.Contains("audio_url") ? Reply("LANG: en\nORIGINAL: so what we need\nTRANSLATION: 所以我们需要") : Reply("所以我们需要"));
+        var old = LingClient.Spacing; LingClient.Spacing = 0.05;
+        try
+        {
+            var ling = Client(fake);
+            var store = new SessionStore();
+            var settings = new AppSettings { Target = "zh-CN", Subtitles = "original", SpeakerVoices = false };
+            var engine = new ListenEngine(ling, new Translator(ling), store, new NotesEngine(ling, store), settings);
+            var path = Path.Combine(Path.GetTempPath(), $"cicada-original-{Environment.ProcessId}.wav");
+            File.WriteAllBytes(path, Wav.Bytes([.. Tone(2.5), .. Silence(1)]));
+            var src = new FileAudioSource(path, speed: 0);
+            var ended = new TaskCompletionSource();
+            src.Ended += _ => ended.TrySetResult();
+            engine.Start(src);
+            await ended.Task;
+            await Task.Delay(100);
+            var lines = store.All().First().Lines;
+            Check(lines.Count > 0, "a line was heard");
+            Check(lines.All(l => l.Dst is null), "no translation kept in original mode");
+            settings.Subtitles = "both";
+            engine.TranslationResumed();
+            for (int i = 0; i < 50 && store.All().First().Lines.Any(l => l.Dst is null); i++) await Task.Delay(100);
+            await engine.Stop();
+            lines = store.All().First().Lines;
+            Check(lines.All(l => !string.IsNullOrEmpty(l.Dst)), "leaving original translates the recent lines");
+            Check(lines.All(l => l.DstLang == "zh-CN"), "with the language it was translated into");
+        }
+        finally { LingClient.Spacing = old; }
+    }
+
     // MARK: Speaking
 
     sealed class Sink : ISpeechSink

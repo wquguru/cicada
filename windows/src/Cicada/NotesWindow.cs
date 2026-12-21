@@ -354,8 +354,9 @@ sealed class NotesWindow : Window
             whoRow.Children.Add(Gap(Ui.Text(listen.Listening && listen.Pending > 0 ? L("正在说") : Languages.Clock(line.T), 12, Palette.NightText, wrap: false), 8));
             stack.Children.Add(whoRow);
             var dst = line.Dst is not null && line.Dst != line.Src && line.Dst != line.Shown ? line.Dst : null;
-            if (dst is not null) stack.Children.Add(Gap(Ui.Text(line.Shown, 13, NightBody), 6, top: true));
-            stack.Children.Add(Gap(Ui.Text(dst ?? line.Shown, 16, Brushes.White, FontWeights.Bold), 6, top: true));
+            var (above, main) = SubtitleMode.Displayed(line.Shown, dst, app.Settings.Subtitles);
+            if (above.Length > 0) stack.Children.Add(Gap(Ui.Text(above, 13, NightBody), 6, top: true));
+            stack.Children.Add(Gap(Ui.Text(main, 16, Brushes.White, FontWeights.Bold), 6, top: true));
         }
         return new Border { Background = Palette.Night, CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 14, 16, 14), Child = stack, MinHeight = 96 };
     }
@@ -696,9 +697,10 @@ sealed class NotesWindow : Window
             var top = new TextBlock { FontFamily = Palette.Font, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Palette.NightText };
             if (who is not null) top.Inlines.Add(new System.Windows.Documents.Run(who + "  ") { Foreground = NightAccent });
             var dst = line.Dst is not null && line.Dst != line.Src && line.Dst != line.Shown ? line.Dst : null;
-            if (dst is not null) top.Inlines.Add(new System.Windows.Documents.Run(line.Shown));
+            var (above, main) = SubtitleMode.Displayed(line.Shown, dst, app.Settings.Subtitles);
+            if (above.Length > 0) top.Inlines.Add(new System.Windows.Documents.Run(above));
             if (top.Inlines.Count > 0) text.Children.Add(top);
-            text.Children.Add(Gap(Ui.Text(dst ?? line.Shown, app.Settings.SubtitleSize, Brushes.White, FontWeights.Bold), 4, top: true));
+            text.Children.Add(Gap(Ui.Text(main, app.Settings.SubtitleSize, Brushes.White, FontWeights.Bold), 4, top: true));
         }
         return text;
     }
