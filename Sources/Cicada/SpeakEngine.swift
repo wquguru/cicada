@@ -83,6 +83,8 @@ final class SpeakEngine {
     private(set) var lastVoice = ""
     var inputDevice: (() -> OutputDevice?)?
     var roomLanguage: (() -> String?)?
+    var skipInterpret = false
+    var useOwnTranslation = false
 
     let settings: AppSettings
     private(set) var phase: Phase = .idle {
@@ -618,8 +620,9 @@ final class SpeakEngine {
         let route = route?(to) ?? .system(nil)
         if case .stream = route, let device = outputDevice() { configureOutput(format: Self.streamFormat, device: device); try? out.start() }
         let interpret = self.interpret
+        let skip = skipInterpret
         let startMing = { Task { () -> (original: String, translation: String)? in
-            guard let wav, let interpret else { return nil }
+            guard !skip, let wav, let interpret else { return nil }
             return await interpret(wav, from, to, trace)
         } }
         let early = quiet ? nil : startMing()
@@ -640,6 +643,9 @@ final class SpeakEngine {
             let heard = await (early ?? startMing()).value
             debugLog("speak: on-device heard \(text.count) chars, Ming \(heard.map { "\($0.original.count)" } ?? "-") chars")
             if let heard { text = heard.original }
+            if skip, text.isEmpty, let wav, let interpret, let fallback = await interpret(wav, from, to, trace) {
+                text = fallback.original
+            }
             let short = EchoMatch.units(text).count < 3
             var echo = false
             if pressHandsFree, !text.isEmpty, !short { echo = await meetingSaid?(text, pressStarted, released) == true }
@@ -661,7 +667,7 @@ final class SpeakEngine {
             }
             onLive?(.translating, text, "")
             let result: String?
-            if let heard {
+            if let heard, !useOwnTranslation {
                 result = heard.translation
             } else {
                 result = await translate?(text, from, to, trace)
@@ -945,7 +951,7 @@ enum PressSpeech {
         if let last = trimmed.last, ":：".contains(last), trimmed.count <= 12 { return true }
         return words.allSatisfy { w in fillers.contains(w) || (w.count > 1 && Set(w).count == 1 && fillers.contains(String(w.first!))) }
     }
-    static let fillers: Set<String> = ["嗯", "啊", "呃", "哦", "唔", "额", "噢", "哎", "um", "uh", "hmm", "hm", "mm", "mhm", "ah", "oh", "er", "えー", "あの", "음", "어"]
+    static let fillers: Set<String> = ["嗯", "啊", "呃", "哦", "唔", "额", "噢", "哎", "um", "uh", "hmm", "hm", "mm", "mhm", "ah", "oh", "er", "えー", "あの", "음", "어", "э", "ээ", "эм", "мгм", "ага", "угу"]
 
     struct Measure: Equatable {
         var voiced: Double

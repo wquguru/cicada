@@ -70,7 +70,7 @@ enum CloudHearing {
         guard !o.isEmpty, o.contains(where: { $0.isLetter || $0.isNumber }), !isNoise(o, seconds: seconds) else { return nil }
         let names = ["chinese": "zh-CN", "mandarin": "zh-CN", "cantonese": "zh-CN", "english": "en", "japanese": "ja",
                      "korean": "ko", "french": "fr", "german": "de", "spanish": "es", "portuguese": "pt", "russian": "ru",
-                     "italian": "it"]
+                     "ukrainian": "uk", "italian": "it"]
         var code: String
         if let r = reported?.trimmingCharacters(in: .whitespaces).lowercased(), let named = names[r] {
             code = named
@@ -101,12 +101,14 @@ enum CloudHearing {
         "没有说话", "无语音", "没有语音", "没有人声", "无人声", "没有人说话", "无人说话",
         "no speech", "no spoken", "no one is speaking", "nobody is speaking", "no audible speech", "no dialogue",
         "音声がありません", "発話がありません", "話し声はありません", "음성이 없습니다", "말소리가 없습니다",
+        "нет речи", "никто не говорит", "не слышно речи", "речи нет",
     ]
     private static let fillers = [
         "嗯", "啊", "呃", "额", "哦", "噢", "喔", "唔", "哈", "诶", "欸", "哎", "喂", "嘿", "哼",
         "uh", "uhm", "um", "umm", "hmm", "hm", "mm", "mhm", "ah", "oh", "eh", "er", "erm", "huh",
         "え", "えー", "あ", "あー", "う", "うー", "うん", "うーん", "ん", "えっと", "ええと", "あの",
         "음", "어", "아", "응", "흠", "으",
+        "э", "ээ", "эм", "мм", "мгм", "ага", "угу",
     ].map { Array($0) }
 
     static func isNoise(_ original: String, seconds: Double = 0) -> Bool {

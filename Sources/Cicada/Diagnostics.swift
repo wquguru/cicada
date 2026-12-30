@@ -14,7 +14,7 @@ final class TranslateTrace {
     var attempts: [TranslateAttempt] = []
     var lingQueue: Double = 0
     var failedSeconds: Double { attempts.filter { $0.failure != nil }.reduce(0) { $0 + $1.seconds } }
-    var via: String { attempts.first(where: { $0.failure == nil })?.provider ?? "none" }
+    var via: String { attempts.last(where: { $0.failure == nil })?.provider ?? "none" }
     var fallbacks: [String] { attempts.compactMap { a in a.failure.map { "\(a.provider):\($0)" } } }
 }
 

@@ -1,4 +1,6 @@
 import AppKit
+import CoreText
+import QuartzCore
 
 @MainActor
 final class OverlayController {
@@ -77,15 +79,11 @@ final class OverlayController {
 
     // MARK: Content
 
-    func setSubtitle(source: String, translation: String) {
-        let changed = source != view.source || translation != view.translation
+    func setSubtitle(source: String, translation: String, phrases: [ListenEngine.SubtitlePhrase] = []) {
+        let changed = source != view.source || translation != view.translation || phrases != view.phrases
         view.source = source
         view.translation = translation
-        let lines = view.neededLines(barWidth: width)
-        if lines != view.transLines, view.dragMode == nil {
-            view.transLines = lines
-            layout()
-        }
+        view.setPhrases(phrases, width: width)
         view.needsDisplay = true
         if changed && !(source.isEmpty && translation.isEmpty) {
             lastContentAt = Date()
@@ -166,6 +164,8 @@ final class OverlayController {
 
     func hide() {
         visibility = .hidden
+        setSubtitle(source: "", translation: "")
+        view.isStatus = false
         hoverTimer?.invalidate()
         hoverTimer = nil
         setHover(false)
@@ -254,6 +254,7 @@ final class OverlayController {
 
     private func layout() {
         view.fontSize = fontSize
+        view.rewrap(width: width)
         let m = Self.margin
         let frame = NSRect(x: origin.x - m, y: origin.y - m, width: width + 2 * m, height: barHeight + 2 * m)
         panel.setFrame(frame, display: true)
@@ -337,6 +338,7 @@ final class OverlayController {
 
     private func pollHover() {
         guard isShown, !manualHidden, view.dragMode == nil else { return }
+        if view.advanceRow() { lastContentAt = Date() }
         let mouse = NSEvent.mouseLocation
         let moved = hypot(mouse.x - lastMouse.x, mouse.y - lastMouse.y) > 2
         lastMouse = mouse
@@ -457,7 +459,16 @@ final class OverlayView: NSView {
     var hover = false
     var snapped = false
     var collapsed = false
-    var transLines = 1
+    private let transLines = 3
+    fileprivate private(set) var phrases: [ListenEngine.SubtitlePhrase] = []
+    private var seen: [Int: ListenEngine.SubtitlePhrase] = [:]
+    private var rows: [String] = []
+    private var pending: [String] = []
+    private var nextRowAt = Date.distantPast
+    private var slide: Timer?
+    private var slideOffset: CGFloat = 0
+    private var wrappedWidth: CGFloat = 0
+    private var wrappedFont: CGFloat = 0
     var dragMode: Bool?
     var micOn = false
 
@@ -569,10 +580,28 @@ final class OverlayView: NSView {
         }
 
         let srcText = isStatus ? "" : source
-        draw(srcText, font: srcFont(fs), color: NSColor.white.withAlphaComponent(0.62), maxLines: 1)
+        let originalFont = srcFont(fs)
+        y -= line(originalFont)
+        let original = wrappedLines(srcText, font: originalFont, width: inner.width).last ?? ""
+        (original as NSString).draw(at: NSPoint(x: inner.minX, y: y), withAttributes: [
+            .font: originalFont, .foregroundColor: NSColor.white.withAlphaComponent(0.62)
+        ])
         y -= 6 * k(fs)
-        draw(translation, font: transFont(fs),
-             color: isStatus ? NSColor.white.withAlphaComponent(0.7) : .white, maxLines: transLines)
+        if rows.isEmpty {
+            draw(translation, font: transFont(fs),
+                 color: isStatus ? NSColor.white.withAlphaComponent(0.7) : .white, maxLines: transLines)
+        } else {
+            let font = transFont(fs)
+            let step = line(font)
+            y -= step * CGFloat(transLines)
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: NSRect(x: inner.minX, y: y, width: inner.width, height: step * CGFloat(transLines))).addClip()
+            for (offset, row) in rows.reversed().enumerated() {
+                let point = NSPoint(x: inner.minX, y: y + (CGFloat(offset) - slideOffset) * step)
+                (row as NSString).draw(at: point, withAttributes: [.font: font, .foregroundColor: NSColor.white])
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
 
         if let s = speaking {
             y -= 12 * k(fs)
@@ -611,11 +640,120 @@ final class OverlayView: NSView {
         }
     }
 
-    func neededLines(barWidth: CGFloat) -> Int {
-        let fs = fontSize
-        let attrs: [NSAttributedString.Key: Any] = [.font: transFont(fs)]
-        let w = barWidth - 2 * 26 * k(fs)
-        return height(of: translation, attrs: attrs, width: w) > line(transFont(fs)) * 1.3 ? 2 : 1
+    private func wrappedLines(_ text: String, font: NSFont, width: CGFloat) -> [String] {
+        let value = NSAttributedString(string: text, attributes: [.font: font])
+        let typesetter = CTTypesetterCreateWithAttributedString(value)
+        var result: [String] = []
+        var start = 0
+        while start < value.length {
+            let count = CTTypesetterSuggestLineBreak(typesetter, start, Double(width))
+            guard count > 0 else { break }
+            let range = NSRange(location: start, length: count)
+            let part = (text as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !part.isEmpty { result.append(part) }
+            start += count
+        }
+        return result
+    }
+
+    func setPhrases(_ updated: [ListenEngine.SubtitlePhrase], width: CGFloat) {
+        guard phrases != updated else { return }
+        phrases = updated
+        if updated.isEmpty {
+            endSlide()
+            seen.removeAll()
+            rows.removeAll()
+            pending.removeAll()
+            nextRowAt = .distantPast
+            return
+        }
+        rewrap(width: width)
+        for phrase in updated {
+            let previous = seen[phrase.segment]
+            guard previous?.id != phrase.id else { continue }
+            seen[phrase.segment] = phrase
+            var text = phrase.text
+            if let previous, text.hasPrefix(previous.text) {
+                text = String(text.dropFirst(previous.text.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            appendCaption(text)
+        }
+        if let last = updated.last {
+            let room = last.id >= ListenEngine.roomIDs
+            let ids = Set(updated.map(\.segment))
+            seen = seen.filter { ($0.key >= ListenEngine.roomIDs) != room || ids.contains($0.key) }
+        }
+        _ = advanceRow()
+    }
+
+    func rewrap(width: CGFloat) {
+        let available = max(1, width - 52 * k(fontSize))
+        guard available != wrappedWidth || fontSize != wrappedFont else { return }
+        endSlide()
+        wrappedWidth = available
+        wrappedFont = fontSize
+        let font = transFont(fontSize)
+        rows = Array(rows.flatMap { wrappedLines($0, font: font, width: available) }.suffix(transLines))
+        pending = pending.flatMap { wrappedLines($0, font: font, width: available) }
+    }
+
+    private func appendCaption(_ text: String) {
+        let addition = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard let initial = addition.first else { return }
+        let font = transFont(fontSize)
+        guard let tail = pending.last ?? rows.last else {
+            pending = wrappedLines(addition, font: font, width: wrappedWidth)
+            return
+        }
+        let separator = HeardText.isCJK(tail) || ",.!?…。，！？".contains(initial) ? "" : " "
+        let lines = wrappedLines(tail + separator + addition, font: font, width: wrappedWidth)
+        guard let first = lines.first, first.hasPrefix(tail) else {
+            pending += wrappedLines(addition, font: font, width: wrappedWidth)
+            return
+        }
+        if pending.isEmpty {
+            rows[rows.count - 1] = first
+        } else {
+            pending[pending.count - 1] = first
+        }
+        pending += lines.dropFirst()
+    }
+
+    private func endSlide() {
+        slide?.invalidate()
+        slide = nil
+        slideOffset = 0
+        if rows.count > transLines { rows.removeFirst() }
+        needsDisplay = true
+    }
+
+    func advanceRow() -> Bool {
+        guard slide == nil, !pending.isEmpty, Date() >= nextRowAt else { return false }
+        rows.append(pending.removeFirst())
+        let interval = pending.count >= 3 ? 1.05 : (pending.isEmpty ? 1.8 : 1.55)
+        nextRowAt = Date().addingTimeInterval(interval)
+        if DevBuild.isDev {
+            debugLog("caption row chars=\(rows.last?.count ?? 0) pending=\(pending.count) width=\(Int(wrappedWidth))")
+        }
+        needsDisplay = true
+        guard rows.count > 1, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            endSlide()
+            return true
+        }
+        slideOffset = 1
+        let start = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                let t = min(1, (CACurrentMediaTime() - start) / 0.45)
+                self.slideOffset = 1 - t * t * (3 - 2 * t)
+                self.needsDisplay = true
+                if t >= 1 { self.endSlide() }
+            }
+        }
+        slide = timer
+        RunLoop.main.add(timer, forMode: .common)
+        return true
     }
 
     private func height(of s: String, attrs: [NSAttributedString.Key: Any], width: CGFloat) -> CGFloat {

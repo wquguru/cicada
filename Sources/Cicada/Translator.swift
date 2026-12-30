@@ -7,6 +7,7 @@ import Translation
 // MARK: - Translation
 
 enum TranslateFailure: Error {
+    case wrongLanguage
     case badURL
     case badResponse(Int)
     case parse
@@ -96,6 +97,13 @@ final class TranslationService {
     }
     var onHealth: ((TranslationHealth) -> Void)?
     var proxyHint: (() async -> AICheck.ProxyHint)?
+    weak var deepL: DeepLService?
+    var deepLOn = false
+    var deepLSubtitles = false
+    var usesDeepLSubtitles: Bool {
+        deepLSubtitles && !googleOff && deepL?.hasKey == true
+    }
+    private var deepLHealth = DeepLHealth()
     private var lastUnreachableTry = Date.distantPast
 
     private func lingWorthTrying() -> Bool {
@@ -117,7 +125,10 @@ final class TranslationService {
         }
     }
 
-    func networkChanged() { google.networkChanged() }
+    func networkChanged() {
+        google.networkChanged()
+        deepLHealth.networkChanged()
+    }
 
     private func googleAnswered() {
         google.succeeded()
@@ -140,7 +151,7 @@ final class TranslationService {
 
     var onDraft: ((Double, Bool) -> Void)?
 
-    func translate(_ text: String, source: String, target: String, kind: Kind, trace: TranslateTrace? = nil) async -> String? {
+    func translate(_ text: String, source: String, target: String, kind: Kind, trace: TranslateTrace? = nil, context: String? = nil) async -> String? {
         if source == target { return text }
         if kind == .draft, googleOff { return nil }
         if kind == .draft, let onDraft {
@@ -149,22 +160,57 @@ final class TranslationService {
             onDraft(Date().timeIntervalSince(started), out != nil)
             return out
         }
-        let out = await chain(text, source: source, target: target, kind: kind, trace: trace)
+        let out = await chain(text, source: source, target: target, kind: kind, trace: trace, context: context)
         if kind == .sentence { health.sentencesUntranslated = out == nil }
         return out
     }
 
-    private func chain(_ text: String, source: String, target: String, kind: Kind, trace: TranslateTrace?) async -> String? {
+    static func usableSubtitle(_ translation: String, target: String) -> Bool {
+        guard target == "ru" || target == "uk" else { return true }
+        if translation.unicodeScalars.contains(where: { (0x0400...0x052F).contains($0.value) && $0.properties.isAlphabetic }) {
+            return true
+        }
+        let words = translation.split(whereSeparator: { !$0.isLetter })
+        return words.count < 3 || words.allSatisfy { $0 == $0.uppercased() && $0.count <= 4 }
+    }
+
+    private func chain(_ text: String, source: String, target: String, kind: Kind, trace: TranslateTrace?, context: String? = nil) async -> String? {
         if kind == .sentence, failNext > 0 {
             failNext -= 1
             trace?.attempts.append(.init(provider: ling.provider.id.rawValue, seconds: 0, failure: "simulated"))
             return nil
         }
+        func acceptable(_ value: String) -> Bool {
+            kind != .sentence || Self.usableSubtitle(value, target: target)
+        }
+        let preferDeepL = (kind == .sentence && usesDeepLSubtitles) || (kind == .speak && deepLOn)
+        if preferDeepL, let deepL, deepL.hasKey, deepLHealth.open() {
+            let started = Date()
+            do {
+                let out = try await ling.translateDeepL(deepL, text: text, source: source, target: target,
+                                                       context: context, priority: kind == .speak ? .speak : .translate)
+                guard acceptable(out) else { throw TranslateFailure.wrongLanguage }
+                trace?.attempts.append(.init(provider: "deepl", seconds: Date().timeIntervalSince(started), failure: nil))
+                deepLHealth.succeeded()
+                debugLog("translate via=deepl kind=\(kind)")
+                return out
+            } catch {
+                let failure = (error as? DeepLFailure)?.reason ?? "error"
+                trace?.attempts.append(.init(provider: "deepl", seconds: Date().timeIntervalSince(started), failure: failure))
+                switch error as? DeepLFailure {
+                case .invalidKey?, .wrongHost?, .quota?, .rateLimited?: deepLHealth.rateLimited()
+                case .network?, .timeout?: deepLHealth.unreachable()
+                default: break
+                }
+                debugLog("translate deepl failed: \(failure)")
+            }
+        }
         if kind != .draft, ling.usable, lingWorthTrying() {
             let started = Date()
-            let (out, failure) = await viaLing(text, source: source, target: target, kind: kind, trace: trace)
+            let (reply, failure) = await viaLing(text, source: source, target: target, kind: kind, trace: trace)
+            let out = reply.flatMap { acceptable($0) ? $0 : nil }
             trace?.attempts.append(.init(provider: ling.provider.id.rawValue, seconds: Date().timeIntervalSince(started),
-                                         failure: out == nil ? failure : nil))
+                                         failure: reply == nil ? failure : (out == nil ? "wrongLanguage" : nil)))
             if let out {
                 debugLog("translate via=\(ling.provider.id.rawValue) kind=\(kind)")
                 return out
@@ -176,6 +222,7 @@ final class TranslationService {
             do {
                 if simulateGoogleDown { throw URLError(.cannotConnectToHost) }
                 let out = try await GoogleTranslator.translate(text, source: source, target: target)
+                guard acceptable(out) else { throw TranslateFailure.wrongLanguage }
                 trace?.attempts.append(.init(provider: "google", seconds: Date().timeIntervalSince(started), failure: nil))
                 if kind != .draft { debugLog("translate via=google kind=\(kind)") }
                 googleAnswered()
@@ -194,7 +241,7 @@ final class TranslationService {
         }
         if kind == .draft { return nil }
         let started = Date()
-        if let out = await viaApple(text, source: source, target: target) {
+        if let out = await viaApple(text, source: source, target: target), acceptable(out) {
             trace?.attempts.append(.init(provider: "apple", seconds: Date().timeIntervalSince(started), failure: nil))
             debugLog("translate via=apple kind=\(kind)")
             return out

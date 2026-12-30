@@ -41,6 +41,8 @@ In meetings or livestreams, Cicada gives you live bilingual subtitles and writes
   <img src="docs/demo.gif" width="800" alt="A Bloomberg English livestream on YouTube with Cicada's live Chinese notes, topics, and fishbone diagram on the right and bilingual subtitles at the bottom">
 </p>
 
+**Experimental Intel Mac build.** With Rust installed, `scripts/build.sh` enables [TinyASR](docs/tinyasr-plan.md) by default on Intel. It downloads speech models on demand for English, Russian, Ukrainian, French and German. Automatic detection uses installed packs. A configured transcription server can still receive audio. The Intel cloud requirements below describe standard builds.
+
 ## Platforms
 
 | Platform | Requirements | Notes |
@@ -63,7 +65,11 @@ With an AI service connected, misheard names and terms are fixed on the spot: ho
 
 ### Live subtitles and language detection
 
-Cicada detects the spoken language within seconds and translates it into your system language; press `⌃⌥S` to switch display modes. The subtitle bar only appears when someone speaks and turns see-through under your pointer so it stays out of the way. On macOS 26 with Apple silicon, Cicada also re-listens on device to refine each line 15 to 30 seconds later, fixing typos and missed words.
+Cicada detects the spoken language within seconds (including Russian) and translates it into your system language; press `⌃⌥S` to switch display modes. On Mac, the bar shows three left-aligned lines of translation. The bar waits for each completed translation. New phrases fill the remaining space on the bottom line. When the next word no longer fits, the text scrolls up smoothly, one line at a time. The subtitle bar only appears when someone speaks and turns see-through under your pointer so it stays out of the way. On macOS 26 with Apple silicon, Cicada also re-listens on device to refine each line 15 to 30 seconds later, fixing typos and missed words.
+
+With a DeepL API key, **Settings › AI Service › Prefer DeepL for subtitles** is on by default. Cicada sends each completed phrase and up to two preceding phrases in the same language as text. If DeepL is unavailable, Cicada uses the usual translation services. The custom service only setting takes priority.
+
+On Intel Macs, German TinyASR subtitles with DeepL use short audio windows and pause detection. The original updates by phrase. Translations fill three left-aligned lines and scroll one line at a time.
 
 ### In-person and hybrid meetings
 
@@ -118,12 +124,13 @@ The Mac app only asks for a permission when you use the corresponding feature, a
 
 ## Models
 
-The table below shows the setup on Apple silicon Macs. When using a self-hosted service (**Other (OpenAI-compatible)**), you can turn on **Send audio and text only to your service** in **Settings › AI Service** to bypass Google completely.
+The table below shows the setup on Apple silicon Macs. In **Settings › AI Service** you can optionally add a DeepL API key and turn on **Use DeepL for interpreting**, so what you say with the talk key is translated by DeepL (text only) instead of the chat model. When using a self-hosted service (**Other (OpenAI-compatible)**), you can turn on **Send audio and text only to your service** in **Settings › AI Service** to bypass Google completely.
 
 | Feature | With a Ling key | Without a key / fallback |
 |---|---|---|
 | Speech recognition and language detection | Apple `SpeechAnalyzer` / `SpeechTranscriber` (on device); macOS 14.4–15 uses `SFSpeechRecognizer` (on device, needs Dictation) | Same |
 | Translating finished sentences | Ling `Ling-3.1-flash` (can be changed to `Ling-3.0-flash` in Settings › AI Service) | Google Translate → Apple `Translation` (on device, macOS 26 only) |
+| Translating what you say (interpreting) | Ming, or DeepL if you enable it in Settings › AI Service with a DeepL API key | The translation chain above |
 | Translating the sentence still being spoken | Google Translate | Shows original text until replaced by the full-sentence translation |
 | Live notes and post-meeting full version | Ling `Ling-3.1-flash` | Not available |
 | Checking if the key works | Ling `Ling-3.0-tiny` (1 token) | — |

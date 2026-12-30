@@ -3,6 +3,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 ARCH="${ARCH:-$(uname -m)}"
+if [[ "$ARCH" == "x86_64" && "$(uname -m)" == "x86_64" ]]; then
+  RUST_LIB="rust/cicada-asr/target/release/libcicada_asr.a"
+  CARGO_BIN="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
+  if [[ -x "$CARGO_BIN" ]]; then
+    RUSTFLAGS="-C target-cpu=broadwell" "$CARGO_BIN" build --release --manifest-path rust/cicada-asr/Cargo.toml
+  fi
+  if [[ "$RUST_LIB" -nt Sources/CCicadaASR/shim.c ]]; then
+    touch Sources/CCicadaASR/shim.c
+  fi
+fi
 swift build -c release --arch "$ARCH" --product Cicada
 swift build -c release --product CicadaIcon
 BIN=$(swift build -c release --arch "$ARCH" --show-bin-path)
@@ -14,6 +24,9 @@ rm -rf "$APP" "$ICONSET" build/LiveSubs.app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$BIN/Cicada" "$APP/Contents/MacOS/Cicada"
+if [[ -n "${RUST_LIB:-}" && -f "$RUST_LIB" ]]; then
+  cp rust/vendor/tinyasr/LICENSE "$APP/Contents/Resources/TinyASR-LICENSE.txt"
+fi
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/sample/sample.m4a "$APP/Contents/Resources/"
 cp -R Resources/models/SpeakerEmbedding.mlpackage "$APP/Contents/Resources/"

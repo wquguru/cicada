@@ -4,6 +4,7 @@ import SwiftUI
 struct AISettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var ling: LingClient
+    @ObservedObject var deepL: DeepLService
     @ObservedObject var settings: AppSettings
     @State private var draft = ""
     @State private var editing = false
@@ -12,6 +13,9 @@ struct AISettingsView: View {
     @State private var notesKeyDraft = ""
     @State private var editingNotesKey = false
     @State private var keyHint: (text: String, service: AIProvider.Kind?, key: String)?
+    @State private var deeplDraft = ""
+    @State private var deeplEditing = false
+    @State private var deeplHint: String?
 
     private var provider: AIProvider { settings.provider }
     private var name: String { provider.name }
@@ -25,6 +29,7 @@ struct AISettingsView: View {
     private var servicePage: some View {
         VStack(alignment: .leading, spacing: 14) {
             keyCard
+            deepLCard
             if model.translationHealth.googleDown { translationCard }
             Text("现在能用的").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.secondary)
                 .padding(.top, 4)
@@ -43,7 +48,148 @@ struct AISettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { syncDrafts() }
+        .task {
+            if deepL.hasKey, deepL.state == .unchecked { await deepL.check() }
+        }
         .onChange(of: settings.aiProvider) { _, _ in syncDrafts(); editing = false; draft = ""; keyHint = nil }
+    }
+
+    // MARK: DeepL
+
+    private var deepLDot: Color {
+        switch deepL.state {
+        case .ok(_): Palette.ok
+        case .invalidKey: Palette.error
+        case .quota: Palette.warn
+        default: Palette.tertiary
+        }
+    }
+
+    private var deepLStatus: String {
+        switch deepL.state {
+        case .none: return L("还没填 key")
+        case .unchecked: return L("还没检查")
+        case .checking: return L("正在检查…")
+        case .ok(let plan): return L("已连接 · \(plan.name)")
+        case .invalidKey: return L("这个 key 用不了")
+        case .quota: return L("额度用完了")
+        case .unreachable: return L("暂时连不上")
+        }
+    }
+
+    private var deepLUsageLine: String? {
+        guard let usage = deepL.usage else { return nil }
+        var parts: [String] = []
+        if let limit = usage.characterLimit {
+            parts.append(L("已用 \(usage.characters) / \(limit) 字符"))
+        }
+        if let limit = usage.speechLimit, limit > 0 {
+            parts.append(L("听写 \(Int(usage.speechMinutes ?? 0)) / \(Int(limit)) 分钟"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var deepLDetail: String {
+        var lines: [String] = []
+        if deepL.plan == .free {
+            lines.append(L("Free 只有文字翻译，没有 Voice 听写。"))
+        }
+        if Recognition.cloudOnly {
+            lines.append(L("这台 Mac 说话时仍用 Ming 听写，DeepL 只翻文字。"))
+        } else {
+            lines.append(L("本机听写，DeepL 翻文字；声音仍用 \(name) 合成。"))
+        }
+        lines.append(L("发给 DeepL 的只有文字。"))
+        return lines.joined(separator: " ")
+    }
+
+    private var deepLCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Circle().fill(deepLDot).frame(width: 8, height: 8)
+                Text("DeepL 翻译").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
+                Text(deepLStatus).font(.system(size: 12)).foregroundStyle(Palette.tertiary).lineLimit(1)
+                Spacer()
+                if deepL.hasKey, !deeplEditing {
+                    SoftButton(deepL.checking ? L("正在检查…") : L("重新检查")) { Task { await deepL.check() } }
+                        .disabled(deepL.checking)
+                }
+            }
+            if let key = deepL.key, !deeplEditing {
+                HStack(spacing: 8) {
+                    Text(AIKey.masked(key)).font(.system(size: 13, design: .monospaced)).foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.line, lineWidth: 1))
+                    SoftButton(L("更换")) { deeplDraft = ""; deeplEditing = true }
+                    Button(L("移除")) { deepL.removeKey(); deeplEditing = false; deeplHint = nil }
+                        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    SecureField(L("DeepL API key（:fx 结尾的是 Free）"), text: $deeplDraft)
+                        .textFieldStyle(.plain).font(.system(size: 13, design: .monospaced))
+                        .padding(.horizontal, 12).frame(height: 36)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.line, lineWidth: 1))
+                        .onSubmit(saveDeepL)
+                    SoftButton(L("保存并检查"), dark: true, action: saveDeepL)
+                    if deeplEditing { SoftButton(L("取消")) { deeplEditing = false; deeplHint = nil } }
+                }
+                if let deeplHint {
+                    Text(deeplHint).font(.system(size: 12)).foregroundStyle(Palette.error)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let line = deepLUsageLine {
+                Text(line).font(.system(size: 12)).foregroundStyle(Palette.tertiary)
+            }
+            Toggle("字幕优先用 DeepL 翻译", isOn: Binding(get: {
+                settings.deeplSubtitles && deepL.hasKey && !(provider.id == .custom && settings.aiCustomOnly)
+            }, set: { on in
+                settings.deeplSubtitles = on
+                model.translator.deepLSubtitles = on
+            }))
+            .toggleStyle(.switch).controlSize(.small).tint(Palette.ink)
+            .disabled(!deepL.hasKey || (provider.id == .custom && settings.aiCustomOnly))
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("同传时用 DeepL 翻译").font(.system(size: 13)).foregroundStyle(Palette.ink)
+                    Text(deepLDetail).font(.system(size: 11)).foregroundStyle(Palette.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                Toggle("同传时用 DeepL 翻译", isOn: Binding(get: { settings.deeplSpeak }, set: { on in
+                    settings.deeplSpeak = on
+                    model.applyAIService()
+                }))
+                .toggleStyle(.switch).labelsHidden().controlSize(.small).tint(Palette.ink)
+                .disabled(!deepL.hasKey || deepL.state == .invalidKey || deepL.state == .quota)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "lock").font(.system(size: 11)).foregroundStyle(Palette.tertiary)
+                Text(L("key 只存在这台 Mac 上（只有你的账户能读），只发给 DeepL")).font(.system(size: 11))
+                    .foregroundStyle(Palette.tertiary).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+            }
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Palette.raised))
+    }
+
+    private func saveDeepL() {
+        let key = deeplDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else {
+            deeplHint = L("先粘贴 DeepL API key。")
+            return
+        }
+        deeplHint = nil
+        deeplEditing = false
+        deeplDraft = ""
+        Task {
+            await deepL.setKey(key)
+            if deepL.state == .invalidKey { deeplHint = L("DeepL 不接受这个 key。") }
+        }
     }
 
     // MARK: Own service
@@ -60,6 +206,7 @@ struct AISettingsView: View {
                 hearSection
             }
             SettingsCard { onlyRow }
+            deepLCard
             HStack(spacing: 6) {
                 Image(systemName: "lock").font(.system(size: 11)).foregroundStyle(Palette.tertiary)
                 Text(lockLine).font(.system(size: 11)).foregroundStyle(Palette.tertiary).fixedSize(horizontal: false, vertical: true)

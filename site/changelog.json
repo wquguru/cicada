@@ -9,6 +9,54 @@
       {
         "kind": "fixed",
         "platforms": [
+          "mac"
+        ],
+        "title": "德语实时字幕减少重复和跳行。",
+        "text": "Intel Mac 上使用 TinyASR 和 DeepL 时，按停顿分段识别，译文按原顺序填满当前行，每次向上滚动一行。"
+      },
+      {
+        "kind": "new",
+        "platforms": [
+          "mac"
+        ],
+        "title": "字幕可优先用 DeepL 翻译。",
+        "text": "填入 DeepL API key 后，整句译文会参考之前最多两句同语种的文字。DeepL 不可用时自动切回原有翻译服务。"
+      },
+      {
+        "kind": "new",
+        "platforms": [
+          "mac"
+        ],
+        "title": "字幕条逐行显示译文。",
+        "text": "译文左对齐，最多显示三行。新译文接在上一句后面，放不下下一个词时才平滑上移一行。"
+      },
+      {
+        "kind": "new",
+        "platforms": [
+          "mac"
+        ],
+        "title": "Intel Mac 实验版支持 TinyASR。",
+        "text": "按需下载英语、俄语、乌克兰语、法语和德语模型，自动识别已安装的语言。Intel Mac 上的声纹识别改用 CPU。"
+      },
+      {
+        "kind": "new",
+        "platforms": [
+          "mac"
+        ],
+        "title": "同传时可以改用 DeepL 翻译你说的话。",
+        "text": "在 设置 › AI 服务 里填 DeepL API key 并打开开关，按住右 ⌥ 说的话就由 DeepL 翻成对方的语言。DeepL API Free 只翻文字，Voice 听写需要付费版。"
+      },
+      {
+        "kind": "new",
+        "platforms": [
+          "mac"
+        ],
+        "title": "听写和字幕新增俄语。",
+        "text": "语言列表里多了 Русский：俄语发言会翻成你的语言，你也能用俄语说给对方听。会议记录、搜索和导出照常。"
+      },
+      {
+        "kind": "fixed",
+        "platforms": [
           "mac",
           "ios",
           "windows",

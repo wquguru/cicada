@@ -94,7 +94,11 @@ final class Voiceprints: @unchecked Sendable {
             try FileManager.default.moveItem(at: compiled, to: cache)
         }
         let config = MLModelConfiguration()
+        #if arch(x86_64)
+        config.computeUnits = .cpuOnly
+        #else
         config.computeUnits = .cpuAndGPU
+        #endif
         return Voiceprints(model: try MLModel(contentsOf: cache, configuration: config))
     }
 

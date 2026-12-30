@@ -1,0 +1,4 @@
+module CCicadaASR [system] {
+    header "include/cicada_asr.h"
+    export *
+}

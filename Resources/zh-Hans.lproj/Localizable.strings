@@ -1569,3 +1569,22 @@
 /* iOS: playback */
 "播放进度" = "播放进度";
 "本场 %lld / %lld" = "本场 %lld / %lld";
+
+/* DeepL */
+"还没填 key" = "还没填 key";
+"还没检查" = "还没检查";
+"已连接 · %@" = "已连接 · %@";
+"额度用完了" = "额度用完了";
+"已用 %lld / %lld 字符" = "已用 %lld / %lld 字符";
+"听写 %lld / %lld 分钟" = "听写 %lld / %lld 分钟";
+"Free 只有文字翻译，没有 Voice 听写。" = "Free 只有文字翻译，没有 Voice 听写。";
+"这台 Mac 说话时仍用 Ming 听写，DeepL 只翻文字。" = "这台 Mac 说话时仍用 Ming 听写，DeepL 只翻文字。";
+"本机听写，DeepL 翻文字；声音仍用 %@ 合成。" = "本机听写，DeepL 翻文字；声音仍用 %@ 合成。";
+"发给 DeepL 的只有文字。" = "发给 DeepL 的只有文字。";
+"DeepL 翻译" = "DeepL 翻译";
+"DeepL API key（:fx 结尾的是 Free）" = "DeepL API key（:fx 结尾的是 Free）";
+"先粘贴 DeepL API key。" = "先粘贴 DeepL API key。";
+"字幕优先用 DeepL 翻译" = "字幕优先用 DeepL 翻译";
+"同传时用 DeepL 翻译" = "同传时用 DeepL 翻译";
+"key 只存在这台 Mac 上（只有你的账户能读），只发给 DeepL" = "key 只存在这台 Mac 上（只有你的账户能读），只发给 DeepL";
+"DeepL 不接受这个 key。" = "DeepL 不接受这个 key。";

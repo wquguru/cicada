@@ -421,7 +421,7 @@ struct SettingsView: View {
             case .language: LanguageSettings(model: model, settings: settings)
             case .words: WordListSettings(model: model, settings: settings, vocabulary: model.vocabulary, ling: model.ling)
             case .records: records
-            case .ai: AISettingsView(model: model, ling: model.ling, settings: settings)
+            case .ai: AISettingsView(model: model, ling: model.ling, deepL: model.deepL, settings: settings)
             case .diagnostics: DiagnosticsView(diagnostics: model.diagnostics, service: settings.aiConfig)
             }
         }

@@ -15,6 +15,38 @@ enum HeardText {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func removingEcho(_ text: String, after previous: String) -> String {
+        func key(_ word: Substring) -> String {
+            word.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        let prior = previous.split(whereSeparator: \.isWhitespace).suffix(24).map(key)
+        let words = text.split(whereSeparator: \.isWhitespace)
+        let keys = words.map(key)
+        let limit = min(prior.count, words.count)
+        var skip = 0
+        if limit >= 4 {
+            for n in stride(from: limit, through: 4, by: -1) where prior.suffix(n).elementsEqual(keys.prefix(n)) {
+                skip = n
+                break
+            }
+        }
+        var kept: [Substring] = []
+        var recent: [String] = []
+        for i in words.indices.dropFirst(skip) {
+            kept.append(words[i])
+            recent.append(keys[i])
+            let maxLength = min(24, recent.count / 2)
+            guard maxLength >= 5 else { continue }
+            for n in stride(from: maxLength, through: 5, by: -1)
+                where recent.suffix(n).elementsEqual(recent.dropLast(n).suffix(n)) {
+                kept.removeLast(n)
+                recent.removeLast(n)
+                break
+            }
+        }
+        return kept.joined(separator: " ")
+    }
+
     static func fuller(final: String, draft: String) -> String {
         let cjk = (final + draft).unicodeScalars.contains { $0.properties.isIdeographic }
         func size(_ s: String) -> Int {
@@ -40,6 +72,12 @@ enum HeardText {
               !(last == "." && t.dropLast().last?.isNumber == true) else { return false }
         let cjk = t.unicodeScalars.contains { $0.properties.isIdeographic || (0x3040...0x30FF).contains($0.value) }
         return cjk ? t.filter(\.isLetter).count >= 12 : t.split(separator: " ").count >= 5
+    }
+
+    static func unfinishedTail(_ text: String) -> (head: String, tail: String)? {
+        guard let last = text.last, !".!?…".contains(last),
+              let split = splitAtSentenceEnd(text), split.tail.split(separator: " ").count <= 8 else { return nil }
+        return split
     }
 
     static func splitAtSentenceEnd(_ text: String) -> (head: String, tail: String)? {

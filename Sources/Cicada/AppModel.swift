@@ -102,6 +102,7 @@ final class AppModel: ObservableObject {
     private var shortcutsSuspended = false
     let installer = VirtualMicInstaller()
     let ling = LingClient()
+    let deepL = DeepLService()
     private let networkMonitor = NWPathMonitor()
     private var networkDebounce: DispatchWorkItem?
     lazy var translator = TranslationService(ling: ling)
@@ -239,6 +240,7 @@ final class AppModel: ObservableObject {
         translator.onDraft = { [weak self] in self?.diagnostics.recordDraft(seconds: $0, ok: $1) }
         translator.onHealth = { [weak self] in self?.translationHealth = $0 }
         translator.proxyHint = { await ProxyProbe.hint() }
+        translator.deepL = deepL
 
         ling.config = { [weak self] in self?.settings.aiConfig ?? AIConfig(provider: .ling, base: AIProvider.ling.base, textModel: "Ling-3.1-flash") }
         listen.translator = translator
@@ -351,6 +353,7 @@ final class AppModel: ObservableObject {
         overlay.onMic = { [weak self] in MainActor.assumeIsolated { guard let self else { return }; self.setMic(!self.micOn) } }
         overlay.onCollapsed = { [weak self] in
             self?.listen.clearDisplay()
+            self?.roomListen.clearDisplay()
             self?.overlay.setSubtitle(source: "", translation: "")
         }
         overlay.mode = { [weak self] in
@@ -917,7 +920,9 @@ final class AppModel: ObservableObject {
         get { settings.target }
         set {
             settings.target = newValue
+            overlay.setSubtitle(source: "", translation: "")
             listen.targetChanged()
+            if roomListen.isRunning { roomListen.targetChanged() }
             refresh()
             objectWillChange.send()
         }
@@ -1088,6 +1093,10 @@ final class AppModel: ObservableObject {
         }
         Recognition.serverPreferred = c.transcribes
         translator.googleOff = c.provider.id == .custom && settings.aiCustomOnly
+        translator.deepLSubtitles = settings.deeplSubtitles
+        translator.deepLOn = settings.deeplSpeak
+        speak.skipInterpret = settings.deeplSpeak && !Recognition.cloudOnly
+        speak.useOwnTranslation = settings.deeplSpeak
         ling.reconfigure()
         listen.aiServiceChanged()
         roomListen.aiServiceChanged()
@@ -1555,8 +1564,18 @@ final class AppModel: ObservableObject {
         if !src.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { heardSpeech(); heardWords() }
         guard settings.displayMode == "bar" else { return }
         overlay.clearStatus()
-        let shown = displayed(visible, dst)
-        overlay.setSubtitle(source: shown.source, translation: shown.translation)
+        let engine = room ? roomListen : listen
+        if subtitles == "original" {
+            overlay.setSubtitle(source: "", translation: visible)
+        } else if engine.subtitlePhrases.isEmpty {
+            if engine.subtitleNotice {
+                overlay.setSubtitle(source: visible, translation: dst)
+            }
+        } else {
+            let phrases = engine.subtitlePhrases
+            overlay.setSubtitle(source: subtitles == "translation" ? "" : visible,
+                                translation: phrases.last?.text ?? "", phrases: phrases)
+        }
     }
 
     private func recordHeard(_ seg: Segment, duration: Double) {
@@ -1568,6 +1587,7 @@ final class AppModel: ObservableObject {
             if let line = lineForSegment[held.seg.id] { voicePending.insert(line) }
         }
         guard let prev = lastHeard, store.session(store.liveID ?? "")?.lines.last?.id == prev.line,
+              !seg.phraseWindow, !prev.seg.phraseWindow,
               prev.seg.clock == seg.clock, prev.seg.sourceCode == seg.sourceCode,
               !Recognition.legacy || prev.seg.cut, !prev.seg.split,
               HeardText.continues(prev.seg.text, seg.text, gap: seg.start - prev.seg.end, cut: prev.seg.cut) else {
@@ -1810,6 +1830,7 @@ final class AppModel: ObservableObject {
         case "recognizer":
             Recognition.forceLegacy = arg == "legacy"
             Recognition.forceCloud = arg == "cloud"
+            Recognition.forceTinyASR = arg == "tinyasr"
             debugLog("recognizer: \(Recognition.name)")
             Task { await listen.refreshInstalledLocales() }
         case "releaseModel":

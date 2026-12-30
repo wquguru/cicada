@@ -859,6 +859,15 @@ final class LingClient: ObservableObject {
         }
     }
 
+    func translateDeepL(_ service: DeepLService, text: String, source: String, target: String,
+                        context: String?, priority: Priority) async throws -> String {
+        guard let key = service.key else { throw DeepLFailure.noKey }
+        await acquire(priority, gate: gate(DeepLText.host(for: key)))
+        try Task.checkCancellation()
+        guard service.key == key else { throw DeepLFailure.noKey }
+        return try await service.translate(text, source: source, target: target, context: context)
+    }
+
     // MARK: Start gate
 
     private final class StartGate {

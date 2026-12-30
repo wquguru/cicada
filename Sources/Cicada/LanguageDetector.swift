@@ -12,7 +12,18 @@ enum LanguageDetector {
     }
 
     static func rank(_ clip: [AVAudioPCMBuffer], candidates: [Lang]) async -> [Candidate] {
-        await withTaskGroup(of: Candidate?.self) { group in
+        #if CICADA_TINYASR
+        if Recognition.backend == .tinyASR, let detected = TinyASR.detectLanguage(clip, candidates: candidates) {
+            let p = Double(detected.prob)
+            var out = [Candidate(lang: detected.lang, confidence: p, chars: 12, text: "", score: p)]
+            if let other = candidates.first(where: { $0 != detected.lang }) {
+                let rem = max(0, 1.0 - p)
+                out.append(Candidate(lang: other, confidence: rem, chars: 12, text: "", score: rem))
+            }
+            return out
+        }
+        #endif
+        return await withTaskGroup(of: Candidate?.self) { group in
             for lang in candidates {
                 group.addTask { await evaluate(clip, lang: lang) }
             }

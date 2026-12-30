@@ -2,17 +2,43 @@ import AVFoundation
 import CoreMedia
 import Speech
 
+enum RecognitionBackend: String {
+    case analyzer
+    case legacy
+    case tinyASR
+    case cloud
+}
+
 enum Recognition {
     nonisolated(unsafe) static var forceLegacy = DevBuild.isDev && ProcessInfo.processInfo.environment["CICADA_RECOGNIZER"] == "legacy"
     nonisolated(unsafe) static var forceCloud = DevBuild.isDev && ProcessInfo.processInfo.environment["CICADA_RECOGNIZER"] == "cloud"
+    nonisolated(unsafe) static var forceTinyASR = DevBuild.isDev && ProcessInfo.processInfo.environment["CICADA_RECOGNIZER"] == "tinyasr"
 
-    static var cloudOnly: Bool {
-        #if arch(x86_64)
+    static var hasTinyASR: Bool {
+        #if CICADA_TINYASR
         return true
         #else
-        return forceCloud
+        return false
         #endif
     }
+
+    static var backend: RecognitionBackend {
+        if forceCloud { return .cloud }
+        if forceTinyASR, hasTinyASR { return .tinyASR }
+        #if arch(x86_64)
+        if hasTinyASR { return .tinyASR }
+        return .cloud
+        #else
+        if #available(macOS 26, *) {
+            return forceLegacy ? .legacy : .analyzer
+        }
+        return .legacy
+        #endif
+    }
+
+    static var isLocal: Bool { backend != .cloud }
+
+    static var cloudOnly: Bool { backend == .cloud }
 
     nonisolated(unsafe) static var serverPreferred = false
 
@@ -21,12 +47,19 @@ enum Recognition {
     nonisolated(unsafe) static var host: ((_ locale: String, _ drafts: Bool) throws -> RecognitionStream)?
 
     static var legacy: Bool {
-        if host != nil || cloudOnly { return false }
-        if #available(macOS 26, *) { return forceLegacy }
-        return true
+        if host != nil { return false }
+        return backend == .legacy
     }
 
-    static var name: String { cloudOnly ? "cloud" : host != nil ? "mac-host" : legacy ? "legacy" : dictationModel ? "dictation" : "analyzer" }
+    static var name: String {
+        if host != nil { return "mac-host" }
+        switch backend {
+        case .cloud: return "cloud"
+        case .tinyASR: return "tinyasr"
+        case .legacy: return "legacy"
+        case .analyzer: return dictationModel ? "dictation" : "analyzer"
+        }
+    }
 
     static var dictationModel: Bool {
         #if CICADA_IOS
@@ -58,7 +91,7 @@ enum Recognition {
 
     nonisolated(unsafe) static var recordTrackOff = DevBuild.isDev && ProcessInfo.processInfo.environment["CICADA_RECORD_TRACK"] == "off"
 
-    static var recordTrack: Bool { host == nil && !cloudOnly && !legacy && !dictationModel && !recordTrackOff }
+    static var recordTrack: Bool { host == nil && backend == .analyzer && !dictationModel && !recordTrackOff }
 
     static func startRecord(_ locale: String, format: AVAudioFormat) async throws -> RecordHearing? {
         guard recordTrack, #available(macOS 26, *) else { return nil }
@@ -68,7 +101,7 @@ enum Recognition {
     enum ModelStatus { case installed, downloadable, unsupported }
 
     static var isAvailable: Bool {
-        if host != nil || cloudOnly { return true }
+        if host != nil || cloudOnly || backend == .tinyASR { return true }
         if !legacy, #available(macOS 26, *) { return SpeechTranscriber.isAvailable || dictationModel }
         return true
     }
@@ -114,6 +147,9 @@ enum Recognition {
 
     static func installedLocales() async -> Set<String> {
         if cloudOnly { return Set(sourceLanguages.map(\.locale)) }
+        #if CICADA_TINYASR
+        if backend == .tinyASR { return TinyASR.installedLocales() }
+        #endif
         if !legacy, #available(macOS 26, *) {
             let installed = dictationModel ? await DictationTranscriber.installedLocales : await SpeechTranscriber.installedLocales
             return Set(installed.map { $0.identifier(.bcp47) })
@@ -123,6 +159,9 @@ enum Recognition {
 
     static func status(_ locale: String) async -> ModelStatus {
         if host != nil || cloudOnly { return .installed }
+        #if CICADA_TINYASR
+        if backend == .tinyASR { return TinyASR.status(locale) }
+        #endif
         if !legacy, #available(macOS 26, *) {
             switch await AssetInventory.status(forModules: [Analyzer.module(locale)]) {
             case .installed: return .installed
@@ -135,6 +174,12 @@ enum Recognition {
 
     static func install(_ locale: String, progress: @MainActor (Progress) -> Void = { _ in }) async throws {
         if host != nil || cloudOnly { return }
+        #if CICADA_TINYASR
+        if backend == .tinyASR {
+            try await TinyASR.install(locale, progress: progress)
+            return
+        }
+        #endif
         if !legacy, #available(macOS 26, *) {
             let t = Analyzer.module(locale)
             if await AssetInventory.status(forModules: [t]) == .unsupported { throw unsupported(locale) }
@@ -149,12 +194,12 @@ enum Recognition {
     }
 
     static func reservedLocales() async -> [String] {
-        guard !legacy, !cloudOnly, #available(macOS 26, *) else { return [] }
+        guard backend == .analyzer, #available(macOS 26, *) else { return [] }
         return await AssetInventory.reservedLocales.map { $0.identifier(.bcp47) }
     }
 
     static func release(_ locale: String) async -> Bool {
-        guard !legacy, !cloudOnly, #available(macOS 26, *) else { return false }
+        guard backend == .analyzer, #available(macOS 26, *) else { return false }
         return await AssetInventory.release(reservedLocale: Locale(identifier: locale.replacingOccurrences(of: "-", with: "_")))
     }
 
@@ -170,9 +215,16 @@ enum Recognition {
     }
 
     static func start(_ locale: String, drafts: Bool, confidence: Bool = false, speaking: Bool = false,
-                      background: Bool = false) async throws -> RecognitionStream {
+                      background: Bool = false, phrases: Bool = false) async throws -> RecognitionStream {
         if let host { return try host(locale, drafts) }
         if cloudOnly { return cloudStream(speaking ? nil : locale) }
+        #if CICADA_TINYASR
+        if backend == .tinyASR {
+            let beam: UInt32 = background ? 4 : 1
+            let lowCPU = !background
+            return try TinyASRStream(locale: locale, drafts: drafts, phrases: phrases, beam: phrases ? 3 : beam, lowCPU: lowCPU)
+        }
+        #endif
         if !legacy, #available(macOS 26, *) {
             return try await Analyzer.start(locale, drafts: drafts, confidence: confidence)
         }
@@ -183,6 +235,9 @@ enum Recognition {
 
     static func format(_ locale: String, drafts: Bool) async -> AVAudioFormat {
         if cloudOnly { return cloudStream(nil).format }
+        #if CICADA_TINYASR
+        if backend == .tinyASR { return TinyASR.audioFormat }
+        #endif
         if !legacy, #available(macOS 26, *) {
             return await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [Analyzer.module(locale, drafts: drafts)])
                 ?? AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false)!
@@ -201,6 +256,11 @@ enum Recognition {
 
     static func transcribe(_ buffers: [AVAudioPCMBuffer], locale: String) async -> (text: String, confidence: Double, letters: Int)? {
         guard !cloudOnly, await status(locale) == .installed else { return nil }
+        #if CICADA_TINYASR
+        if backend == .tinyASR {
+            return TinyASR.transcribe(buffers, locale: locale, beam: 4)
+        }
+        #endif
         let gated = legacy
         if gated {
             guard await LegacyStream.Gate.enterClip() else { return nil }

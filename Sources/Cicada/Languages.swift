@@ -17,6 +17,8 @@ let sourceLanguages: [Lang] = [
     .init(name: "Français", locale: "fr-FR", code: "fr"),
     .init(name: "Deutsch", locale: "de-DE", code: "de"),
     .init(name: "Português", locale: "pt-BR", code: "pt"),
+    .init(name: "Русский", locale: "ru-RU", code: "ru"),
+    .init(name: "Українська", locale: "uk-UA", code: "uk"),
 ]
 
 let targetLanguages: [Lang] = [
@@ -29,6 +31,8 @@ let targetLanguages: [Lang] = [
     .init(name: "Français", locale: "fr", code: "fr"),
     .init(name: "Deutsch", locale: "de", code: "de"),
     .init(name: "Português", locale: "pt", code: "pt"),
+    .init(name: "Русский", locale: "ru", code: "ru"),
+    .init(name: "Українська", locale: "uk", code: "uk"),
 ]
 
 func translationCode(forSystemLanguage id: String) -> String {

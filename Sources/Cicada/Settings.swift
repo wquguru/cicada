@@ -123,6 +123,12 @@ final class AppSettings: ObservableObject {
     @Published var aiCustomOnly: Bool {
         didSet { save() }
     }
+    @Published var deeplSubtitles: Bool {
+        didSet { save() }
+    }
+    @Published var deeplSpeak: Bool {
+        didSet { save() }
+    }
 
     var provider: AIProvider { AIProvider.named(aiProvider) }
 
@@ -256,6 +262,8 @@ final class AppSettings: ObservableObject {
         aiCustomOnly = defaults.bool(forKey: "aiCustomOnly")
         aiCustomNotesOwn = defaults.bool(forKey: "aiCustomNotesOwn")
         aiCustomNotesBase = defaults.string(forKey: "aiCustomNotesBase") ?? ""
+        deeplSubtitles = defaults.object(forKey: "deeplSubtitles") as? Bool ?? true
+        deeplSpeak = defaults.bool(forKey: "deeplSpeak")
         displayMode = defaults.string(forKey: "displayMode") ?? "notes"
         speakVoices = defaults.dictionary(forKey: "speakVoices") as? [String: String] ?? [:]
         endWithApp = defaults.object(forKey: "endWithApp") as? Bool ?? true
@@ -319,6 +327,8 @@ final class AppSettings: ObservableObject {
         defaults.set(aiCustomOnly, forKey: "aiCustomOnly")
         defaults.set(aiCustomNotesOwn, forKey: "aiCustomNotesOwn")
         defaults.set(aiCustomNotesBase, forKey: "aiCustomNotesBase")
+        defaults.set(deeplSubtitles, forKey: "deeplSubtitles")
+        defaults.set(deeplSpeak, forKey: "deeplSpeak")
         defaults.set(displayMode, forKey: "displayMode")
         defaults.set(speakVoices, forKey: "speakVoices")
         defaults.set(endWithApp, forKey: "endWithApp")

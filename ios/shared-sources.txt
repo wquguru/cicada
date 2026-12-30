@@ -16,6 +16,7 @@ Sources/Cicada/LiveFixes.swift
 Sources/Cicada/SpeakerID.swift
 Sources/Cicada/AudioFiles.swift
 Sources/Cicada/Translator.swift
+Sources/Cicada/DeepLText.swift
 Sources/Cicada/Diagnostics.swift
 Sources/Cicada/RecordList.swift
 Sources/Cicada/Languages.swift

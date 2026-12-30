@@ -8,10 +8,13 @@ struct Segment {
     var text: String
     let sourceCode: String
     var translation: String?
+    var captionID: Int? = nil
+    var captionReady = false
     var voiceSamples: [Float]? = nil
     var start = 0.0, end = 0.0, clock = 0
     var cut = false
     var split = false
+    var phraseWindow = false
     var refining = false
 }
 
@@ -21,6 +24,13 @@ final class ListenEngine {
     static let roomIDs = 1_000_000
     let role: Role
     private var sourceMode: SourceMode { role == .room ? .auto : settings.sourceMode }
+    struct SubtitlePhrase: Equatable {
+        let id: Int
+        let segment: Int
+        let text: String
+    }
+    private(set) var subtitlePhrases: [SubtitlePhrase] = []
+    private(set) var subtitleNotice = false
     var onSubtitle: ((_ source: String, _ translation: String) -> Void)?
     var onStatus: ((String) -> Void)?
     var onStateChange: (() -> Void)?
@@ -140,6 +150,8 @@ final class ListenEngine {
     private var lastCut = ""
     private var lastCutThrough = 0.0
     private var cutAsked = false
+    private var phraseWindow = false
+    private var phraseDeadline = Date.distantFuture
     private var volatileSentence: (head: String, end: Double)?
     private var sentenceCutHead: String?
     private var seenBoundaries: [(at: Int, kind: HeardText.Boundary, end: Double)] = []
@@ -214,6 +226,9 @@ final class ListenEngine {
         guard !Recognition.cloudOnly, sourceMode == .auto, fetchingModel == nil, candidates.count < 2 else { return }
         let last = UserDefaults.standard.string(forKey: "lastDetected")
         let busy = starting ?? (isRunning ? activeLang : nil)
+        #if CICADA_TINYASR
+        if Recognition.backend == .tinyASR { return }
+        #endif
         guard let lang = likelySourceLanguages(last: last, systemLanguages: systemLanguages).first(where: {
             !installedLocales.contains($0.locale) && !fetchFailed.contains($0.locale) && $0 != busy
         }) else { return }
@@ -303,7 +318,7 @@ final class ListenEngine {
         isRunning = true
         startTickTimer()
 
-        let initial: Lang
+        var initial: Lang
         switch sourceMode {
         case .fixed(let lang):
             initial = lang
@@ -313,6 +328,11 @@ final class ListenEngine {
                 ? candidates.first(where: { $0.locale == settings.speakFromLang.locale }) : nil
             initial = initialSourceLanguage(candidates: candidates, last: last,
                                             systemLanguages: systemLanguages, mine: mine)
+            #if CICADA_TINYASR
+            if Recognition.backend == .tinyASR, TinyASR.packFile(for: initial.locale) == nil {
+                initial = sourceLanguages.first { $0.code == "en" } ?? initial
+            }
+            #endif
         }
         setStatus(audioTap == nil ? L("等你允许使用麦克风") : L("正在听"))
         Task { await switchTranscriber(to: initial) }
@@ -347,6 +367,7 @@ final class ListenEngine {
         }
         recognizer = nil
         segments.removeAll()
+        subtitlePhrases = []
         volatileText = ""
         volatileSentence = nil
         carry = nil
@@ -619,7 +640,8 @@ final class ListenEngine {
                 return
             }
             guard isRunning, gen == generation else { return }
-            let stream = try await Recognition.start(lang.locale, drafts: true, confidence: true)
+            let windows = Recognition.backend == .tinyASR && lang.code == "de" && translator?.usesDeepLSubtitles == true && !translationOff()
+            let stream = try await Recognition.start(lang.locale, drafts: true, confidence: true, phrases: windows)
             guard isRunning, gen == generation else {
                 await stream.cancel()
                 return
@@ -636,6 +658,7 @@ final class ListenEngine {
             } else {
                 refiner = nil
             }
+            phraseWindow = windows
             router.attach(listening, replaySeconds: replaySeconds)
             updateHold()
             self.recognizer = listening
@@ -683,7 +706,12 @@ final class ListenEngine {
         if !text.isEmpty { lastWordsAt = Date(); onWords?() }
         if result.isFinal {
             text = HeardText.clean(text)
-            let fuller = HeardText.fuller(final: text, draft: sentenceCutHead ?? volatileText)
+            let tiny = Recognition.backend == .tinyASR && !cloudListening
+            if tiny {
+                let previous = segments.last.flatMap { $0.clock == gen && abs(result.start - $0.end) < 1.2 ? $0.text : nil }
+                text = HeardText.removingEcho(text, after: previous ?? "")
+            }
+            let fuller = tiny ? text : HeardText.fuller(final: text, draft: sentenceCutHead ?? volatileText)
             let splitAt = pendingSplit
             pendingSplit = nil
             sentenceCutHead = nil
@@ -701,6 +729,12 @@ final class ListenEngine {
                 start = c.start
             }
             let code = activeLang?.code ?? ""
+            if phraseWindow && tiny, let split = HeardText.unfinishedTail(text) {
+                let at = start + (end - start) * Double(split.head.count) / Double(text.count)
+                carry = (split.tail, at)
+                phraseDeadline = Date().addingTimeInterval(8)
+                (text, end) = (split.head, at)
+            }
             if let at = splitAt, let split = at.kind == .sentence ? HeardText.splitAtSentenceEnd(text)
                 : HeardText.split(text, near: at.near, kind: at.kind, language: code) {
                 let at = start + (end - start) * Double(split.head.count) / Double(max(1, text.count))
@@ -712,15 +746,22 @@ final class ListenEngine {
             guard text.contains(where: \.isLetter) else { renderSubtitles(); return }
             if cloudListening, let code = result.language { cloudHeard(code) }
             let conf = result.confidence ?? 1
-            let given = translationOff() || result.translation == text && result.language != resolvedTarget ? nil : result.translation
+            let given = result.translation.flatMap { value -> String? in
+                guard !translationOff(), translator?.usesDeepLSubtitles != true,
+                      value != text || result.language == resolvedTarget,
+                      TranslationService.usableSubtitle(value, target: resolvedTarget) else { return nil }
+                return value
+            }
             let provisional = given ?? (volatileTranslation.isEmpty ? nil : volatileTranslation)
             var seg = Segment(id: nextSegmentID, text: text, sourceCode: result.language ?? activeLang?.code ?? "auto",
                               translation: provisional)
+            seg.captionReady = given != nil
             seg.start = start
             seg.end = end
             seg.clock = gen
             seg.cut = cutAsked
             seg.split = splitAt != nil
+            seg.phraseWindow = phraseWindow && tiny
             cutAsked = false
             seg.refining = refiner != nil
             if refiner != nil { settled(refiner!.emitted(id: seg.id, start: seg.start, end: seg.end, text: seg.text)) }
@@ -788,10 +829,18 @@ final class ListenEngine {
         let source = [last, draft].filter { !$0.isEmpty }
             .joined(separator: srcJoin.isEmpty ? " " : srcJoin)
         if sourceMode == .auto, !recordable {
+            subtitlePhrases = []
+            subtitleNotice = true
             onSubtitle?(source, asksLanguage ? L("听不出是哪种语言，到菜单栏里选一下") : L("正在识别语言…"))
             return
         }
         let tgtJoin = joiner(for: resolvedTarget)
+        subtitleNotice = false
+        let ordered = segments.prefix { !$0.phraseWindow || $0.captionReady || finalTiming[$0.id] == nil }
+        subtitlePhrases = ordered.compactMap { segment -> SubtitlePhrase? in
+            guard segment.captionReady, let text = segment.translation, !text.isEmpty else { return nil }
+            return SubtitlePhrase(id: segment.captionID ?? segment.id, segment: segment.id, text: text)
+        }
         var parts = segments.suffix(3).compactMap(\.translation)
         if !volatileTranslation.isEmpty { parts.append(volatileTranslation) }
         onSubtitle?(source, parts.joined(separator: tgtJoin.isEmpty ? "" : " "))
@@ -828,7 +877,7 @@ final class ListenEngine {
         stats = router.stats(window: clipSeconds)
         guard stats.recentVoiced >= 2.5 else { return }
 
-        detection.nextPeriodic = stats.voicedTotal + 20
+        detection.nextPeriodic = stats.voicedTotal + (phraseWindow && languageConfirmed ? 45 : 20)
         runDetection(router.snapshot(seconds: clipSeconds))
     }
 
@@ -1011,6 +1060,7 @@ final class ListenEngine {
         cloud = CloudSession(replaced: replaced, awaiting: awaiting, via: (translator.ling.provider.id, serverHears))
         unconfirmed = []
         segments.removeAll()
+        subtitlePhrases = []
         volatileText = ""
         volatileSentence = nil
         carry = nil
@@ -1131,6 +1181,9 @@ final class ListenEngine {
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                if self.phraseWindow, self.carry != nil, Date() >= self.phraseDeadline {
+                    self.flushCarry()
+                }
                 self.maybeCutSentence()
                 self.ticks += 1
                 guard self.ticks % 4 == 0 else { return }
@@ -1156,12 +1209,14 @@ final class ListenEngine {
     var translationOff: () -> Bool = { false }
 
     func translate(_ text: String, source: String, target: String? = nil,
-                   kind: TranslationService.Kind = .sentence, trace: TranslateTrace? = nil) async -> String? {
+                   kind: TranslationService.Kind = .sentence, trace: TranslateTrace? = nil, context: String? = nil) async -> String? {
         let target = target ?? resolvedTarget
         if source == target { return text }
-        let out = await translator?.translate(text, source: source, target: target, kind: kind, trace: trace)
+        let out = await translator?.translate(text, source: source, target: target, kind: kind, trace: trace, context: context)
         let coming = kind == .draft && translator?.ling.usable == true
         if out == nil, !coming, segments.allSatisfy({ $0.translation == nil }) && volatileTranslation.isEmpty {
+            subtitlePhrases = []
+            subtitleNotice = true
             onSubtitle?(shownDraft.isEmpty ? (segments.last?.text ?? "") : shownDraft, L("翻译暂不可用"))
         }
         return out
@@ -1186,9 +1241,12 @@ final class ListenEngine {
         let trace = TranslateTrace()
         let asked = Date()
         let target = resolvedTarget
+        let context = segments.prefix { $0.id < id }.suffix(2).filter { $0.sourceCode == seg.sourceCode }
+            .map(\.text).joined(separator: " ")
         Task { [weak self] in
             guard let self else { return }
-            let result = await self.translate(seg.text, source: seg.sourceCode, target: target, trace: trace)
+            let result = await self.translate(seg.text, source: seg.sourceCode, target: target, trace: trace,
+                                              context: context.isEmpty ? nil : String(context.suffix(800)))
             if let timing = self.finalTiming.removeValue(forKey: id), !trace.attempts.isEmpty {
                 self.onTiming?(SentenceTiming(at: timing.at, side: "them", chars: seg.text.count, recognize: timing.recognize,
                                               queue: trace.lingQueue, translate: Date().timeIntervalSince(asked), voice: nil,
@@ -1198,6 +1256,7 @@ final class ListenEngine {
             guard self.isRunning else { return }
             if let now = self.segments.first(where: { $0.id == id }), now.text != seg.text { return }
             guard let out = result else {
+                if seg.phraseWindow { self.renderSubtitles() }
                 guard retry < 2 else { return }
                 let delay = retry == 0 ? 10.0 : 20.0
                 debugLog("translate: every provider failed, again in \(Int(delay)) s")
@@ -1211,7 +1270,9 @@ final class ListenEngine {
                 return
             }
             if let idx = self.segments.firstIndex(where: { $0.id == id }) {
+                guard target == self.resolvedTarget else { return }
                 self.segments[idx].translation = out
+                self.segments[idx].captionReady = true
             }
             contentLog("TRANSLATE [\(seg.sourceCode)→\(target)] \(seg.text) => \(out)")
             self.onTranslated?(id, out)
@@ -1225,8 +1286,11 @@ final class ListenEngine {
         if joinedAway.count > 200, let oldest = joinedAway.min() { joinedAway.remove(oldest) }
         if let i = segments.firstIndex(where: { $0.id == into }) {
             segments[i].text = text
+            segments[i].captionID = id
+            segments[i].captionReady = false
         } else {
-            segments.append(Segment(id: into, text: text, sourceCode: piece?.sourceCode ?? activeLang?.code ?? "auto", translation: nil))
+            segments.append(Segment(id: into, text: text, sourceCode: piece?.sourceCode ?? activeLang?.code ?? "auto",
+                                    translation: nil, captionID: id))
         }
         finalTiming[id] = nil
         translateSegment(id: into)
@@ -1362,7 +1426,7 @@ final class ListenEngine {
 
     private func translateVolatile() {
         let text = shownDraft
-        guard isRunning, !translationOff(), !volatileInFlight, text.count >= 2, text != lastVolatileSent else { return }
+        guard isRunning, !translationOff(), translator?.usesDeepLSubtitles != true, !volatileInFlight, text.count >= 2, text != lastVolatileSent else { return }
         let epoch = volatileEpoch
         let source = activeLang?.code ?? "auto"
         lastVolatileSent = text
@@ -1379,6 +1443,7 @@ final class ListenEngine {
 
     func clearDisplay() {
         segments.removeAll()
+        subtitlePhrases = []
         volatileTranslation = ""
         lastVolatileSent = ""
     }
@@ -1388,6 +1453,7 @@ final class ListenEngine {
     private func retranslateVisible() {
         volatileTranslation = ""
         lastVolatileSent = ""
+        for i in segments.indices { segments[i].captionReady = false }
         for seg in segments.suffix(3) {
             if let idx = segments.firstIndex(where: { $0.id == seg.id }) { segments[idx].translation = nil }
             translateSegment(id: seg.id)
